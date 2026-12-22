@@ -59,7 +59,7 @@ struct Surface: View {
         .background(Color(white: 0.045).ignoresSafeArea())
         .tint(amber)
         .sheet(isPresented: $setup) { ConnectionSheet(desk: desk) }
-        .sheet(isPresented: $library, onDismiss: { desk.endBrowsing() }) {
+        .fullScreenCover(isPresented: $library, onDismiss: { desk.endBrowsing() }) {
             LibraryView(desk: desk)
         }
         .onChange(of: phase) { _, value in
@@ -131,22 +131,31 @@ struct Surface: View {
 struct Channel: View {
     @ObservedObject var desk: Desk
     let strip: Strip
+    var compact = false
+    var target: (() -> Void)? = nil
     @State private var start: Double?
     @GestureState private var moving = false
     @State private var local = 0.0
 
     var body: some View {
         let level = moving ? local : strip.level ?? 0
-        VStack(spacing: 6) {
+        VStack(spacing: compact ? 3 : 6) {
             Capsule().fill(strip.running ? mint : Color.white.opacity(0.14)).frame(height: 4)
-            Text(String(format: "%02d", strip.id + 1)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-            Text(strip.name.isEmpty ? "—" : strip.name).lineLimit(1).minimumScaleFactor(0.55)
-                .font(.subheadline.bold()).frame(maxWidth: .infinity)
-            executionKey(2)
-            executionKey(1)
-            Text(strip.level == nil ? "—" : "\(Int((level * 100).rounded()))%")
-                .font(.system(.body, design: .monospaced, weight: .semibold))
-                .foregroundStyle(strip.running ? mint : amber)
+            if compact {
+                HStack(spacing: 2) {
+                    Text("\(strip.id + 1)").foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                    levelText(level)
+                }.font(.caption.monospacedDigit().bold()).frame(height: 16)
+                stripName.font(.caption.bold()).frame(height: 17)
+                HStack(spacing: 3) { executionKey(2); executionKey(1) }.frame(height: 44)
+            } else {
+                Text(String(format: "%02d", strip.id + 1)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                stripName.font(.subheadline.bold())
+                executionKey(2)
+                executionKey(1)
+                levelText(level).font(.system(.body, design: .monospaced, weight: .semibold))
+            }
             GeometryReader { geo in
                 let travel = max(1, geo.size.height - 44)
                 ZStack {
@@ -183,11 +192,34 @@ struct Channel: View {
             }
             executionKey(0)
         }
-        .padding(5).frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(compact ? 3 : 5).frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(panel, in: RoundedRectangle(cornerRadius: 9))
     }
 
-    private func executionKey(_ id: Int) -> some View {
+    private var stripName: some View {
+        Text(strip.name.isEmpty ? "—" : strip.name).lineLimit(1).minimumScaleFactor(0.55)
+            .frame(maxWidth: .infinity)
+    }
+
+    private func levelText(_ level: Double) -> some View {
+        Text(strip.level == nil ? "—" : "\(Int((level * 100).rounded()))%")
+            .lineLimit(1).minimumScaleFactor(0.65)
+            .foregroundStyle(strip.running ? mint : amber)
+    }
+
+    @ViewBuilder private func executionKey(_ id: Int) -> some View {
+        if let target {
+            Button(action: target) {
+                Text("E\(strip.id + 1)").font(.caption.bold()).minimumScaleFactor(0.6)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .foregroundStyle(.yellow).background(Color(white: 0.21), in: RoundedRectangle(cornerRadius: 5))
+            }.buttonStyle(.plain)
+        } else {
+            holdKey(id)
+        }
+    }
+
+    private func holdKey(_ id: Int) -> some View {
         let key = strip.keys[id]
         return HoldKey(key: key, primary: id == 0) { down in
             desk.button(strip.id, id, down: down)
@@ -252,16 +284,7 @@ struct Keypad: View {
     }
 
     private func tap(_ title: String) {
-        switch title {
-        case "Please": desk.submit()
-        case "Reset": desk.line = ""
-        case "⌫": if !desk.line.isEmpty { desk.line.removeLast() }
-        default:
-            let numeric = title.first?.isNumber == true || title == "."
-            let line = desk.line.trimmingCharacters(in: .whitespaces)
-            let next = numeric ? desk.line + title : (line.isEmpty ? "" : line + " ") + title + " "
-            if next.count <= 120 { desk.line = next }
-        }
+        desk.press(title == "Reset" ? "Esc" : title == "−" ? "-" : title)
     }
 }
 
@@ -359,7 +382,7 @@ struct ConnectionSheet: View {
                             Button("Déconnecter", role: .destructive) { desk.close(); dismiss() }
                                 .buttonStyle(.bordered)
                         }
-                        Text("En cas de coupure, Wing se reconnecte en lecture seule tant que le relais et l’app restent ouverts.")
+                        Text("Après une coupure, Wing retrouve le mode choisi dès que les niveaux reviennent. Verrouiller conserve la lecture seule.")
                             .font(.footnote).foregroundStyle(.secondary)
                         Text("Utilise un réseau de régie privé. Les échanges OSC ne sont pas chiffrés.")
                             .font(.footnote).foregroundStyle(.secondary)

@@ -2,6 +2,7 @@ import SwiftUI
 
 struct LibraryView: View {
     @ObservedObject var desk: Desk
+    var target: ((String, String) -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var numberPad = false
 
@@ -22,7 +23,7 @@ struct LibraryView: View {
                     Text("Effets").tag("effect")
                 }
                 .pickerStyle(.segmented)
-                Button("Fermer") { dismiss() }
+                Button("Retour") { dismiss() }
                     .frame(minHeight: 44)
             }
             HStack {
@@ -44,7 +45,7 @@ struct LibraryView: View {
                             .frame(minHeight: 44)
                     }
                 } else {
-                    Text("Sélection").font(.headline)
+                    Text(target == nil ? "Sélection" : desk.line).font(.headline).lineLimit(1)
                 }
                 Spacer()
                 Button {
@@ -99,7 +100,7 @@ struct LibraryView: View {
                 .buttonStyle(.borderedProminent)
                 .popover(isPresented: $numberPad) {
                     PoolNumberPad(title: targetTitle) { number in
-                        if writable { desk.pickNumber(number) }
+                        if writable { choose(number: String(number)) }
                         numberPad = false
                     }
                 }
@@ -114,6 +115,16 @@ struct LibraryView: View {
         .onChange(of: writable) { _, allowed in
             if !allowed { numberPad = false }
         }
+    }
+
+    private func choose(number: String, slot: Int? = nil) {
+        guard writable else { return }
+        if let target {
+            let prefix = desk.libraryKind == "preset" && !number.contains(".") ? "\(desk.libraryCategory)." : ""
+            target(desk.libraryKind.capitalized, prefix + number)
+            dismiss()
+        } else if let slot { desk.pick(slot) }
+        else if let n = Int(number) { desk.pickNumber(n) }
     }
 
     private var categoryTitle: String {
@@ -136,7 +147,7 @@ struct LibraryView: View {
     private func cell(_ slot: Int, height: CGFloat) -> some View {
         if let item = desk.libraryItems.first(where: { $0.slot == slot }) {
             Button {
-                if writable { desk.pick(slot) }
+                if writable { choose(number: item.number, slot: slot) }
             } label: {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack {
@@ -158,6 +169,13 @@ struct LibraryView: View {
             .buttonStyle(.plain)
             .disabled(!writable)
             .accessibilityAddTraits(item.selected ? .isSelected : [])
+        } else if desk.libraryKind == "effect" || (target != nil && desk.libraryKind != "fixture") {
+            let n = desk.libraryPage * 24 + slot + 1
+            Button { choose(number: String(n)) } label: {
+                Text("\(desk.libraryKind == "effect" ? "FX " : "")\(n)")
+                    .frame(maxWidth: .infinity, minHeight: height, maxHeight: height)
+                    .background(Color(white: 0.12), in: RoundedRectangle(cornerRadius: 8))
+            }.buttonStyle(.plain).disabled(!writable || n > 9999)
         } else {
             RoundedRectangle(cornerRadius: 8).fill(Color(white: 0.10))
                 .frame(height: height).accessibilityHidden(true)

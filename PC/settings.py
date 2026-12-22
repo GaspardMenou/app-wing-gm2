@@ -7,6 +7,7 @@ import ifaddr
 
 try:
     import win32cred
+    import win32timezone  # CredRead loads it dynamically for LastWritten in a frozen app.
 except ImportError:
     win32cred = None
 

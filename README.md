@@ -2,15 +2,17 @@
 
 Prototype du 22 décembre 2026. La tablette remplace une surface de commande à l’écran. Elle ne débloque aucun paramètre DMX et ne remplace pas le matériel MA pour les sorties. Les Wings USB restent reliées au PC.
 
-## Wing 0.4 · Encodage et live
+## Wing 0.5 · Touches MA2 et développement sur Mac
 
-Sur iPad, ouvrir [Wing-iPad.zip](https://github.com/GaspardMenou/app-wing-gm2/releases/download/v0.4.0-alpha.1/Wing-iPad.zip) dans Fichiers puis lancer **Wing-040.swiftpm** avec Swift Playground. Sur Windows, lancer [WingRelay.exe](https://github.com/GaspardMenou/app-wing-gm2/releases/download/v0.4.0-alpha.1/WingRelay.exe). Sur Mac, ouvrir le [projet Xcode](https://github.com/GaspardMenou/app-wing-gm2/releases/download/v0.4.0-alpha.1/Wing-Mac.zip) et suivre [le guide de signature](INSTALLER-MAC.md).
+Sur iPad, ouvrir [Wing-iPad.zip](https://github.com/GaspardMenou/app-wing-gm2/releases/download/v0.5.0-alpha.1/Wing-iPad.zip) dans Fichiers puis lancer **Wing-050.swiftpm** avec Swift Playground. Sur Windows, lancer [WingRelay.exe](https://github.com/GaspardMenou/app-wing-gm2/releases/download/v0.5.0-alpha.1/WingRelay.exe). Sur Mac, ouvrir le [projet Xcode](https://github.com/GaspardMenou/app-wing-gm2/releases/download/v0.5.0-alpha.1/Wing-Mac.zip) et suivre [le guide de signature](INSTALLER-MAC.md).
 
-L’écran **Encodage** s’ouvre par défaut. La barre verte regroupe la ligne de commande, l’accès au réseau et le verrou. Les touches de droite ouvrent les grilles Group, Fixture, Preset et Effect. Les vues **Live 6** et **Live 15** conservent les surfaces précédentes. Revenir avec **Encodage**. La grille de 24 cases et les six exécuteurs correspondent à la banque de Wing et non aux emplacements d’une vue sauvegardée du show.
+Pour reprendre le développement sur Mac, cloner le dépôt entier, ajouter sa racine à l’agent et lire [AGENTS.md](AGENTS.md). Ouvrir Wing.xcodeproj. Les commandes de compilation, d’installation USB et de diagnostic Windows sont dans [INSTALLER-MAC.md](INSTALLER-MAC.md).
 
-1. Dans la barre verte, toucher **Démo** ou utiliser **Réseau**. Choisir le PC et saisir le code de jumelage. Appuyer sur **Activer** pour autoriser les commandes.
-2. Choisir un groupe ou une fixture dans la grille, puis un type d’attribut et une couche. La roue jaune prépare une valeur At à valider avec **Please**. Les petits cadrans du haut appliquent directement les variations d’attribut.
-3. Les commandes se composent sur la barre verte, par exemple **Fixture 1 Thru 4 At 50 Please**. Utiliser **Esc** pour annuler. Quand la ligne est vide, une case sélectionne directement un objet du show. Certaines touches comme Next ou Highlight agissent immédiatement. Store, Update, Copy, Move, Assign, Delete et Macro passent par une confirmation supplémentaire. Les éditions visent un seul objet numéroté, sauf Update qui peut être utilisé seul. Vérifier les droits et les éventuelles fenêtres de validation sur onPC.
+L’écran **Encodage** affiche six exécuteurs avec faders et trois touches chacun sous les quatre encodeurs. **Sélection** ouvre une page dédiée aux groupes, fixtures, presets et effets. Les boutons latéraux ouvrent directement chaque catégorie. Utiliser **Live 6** ou **Live 15** pour les autres vues.
+
+1. Installer les deux composants 0.5. Sur l’iPad, toucher **Réseau**, sélectionner le PC, saisir le code de jumelage et toucher **Activer**. L’indication MA2 dans la barre verte signale la gestion des touches par le relais et le retour de la console. La simulation et l’ancien relais utilisent un clavier local simplifié.
+2. En fonctionnement normal, les touches partent dès l’appui. Les [raccourcis grandMA2 3.9](https://help.malighting.com/grandMA2/en/help/key_keys_key_overview.html) sont interprétés par la session Web Remote. **At ×2** rappelle [Normal](https://help.malighting.com/grandMA2/en/help/key_keyword_normal.html) selon le profil, **Full** demande 100 %. **Goto ×2** donne Load. **Please** reste utile pour terminer une saisie numérique. Esc annule la ligne. La roue jaune et la correction ⌫ préparent une ligne locale.
+3. **Assign ×2** permet de [renommer](https://help.malighting.com/grandMA2/en/help/key_keyword_label.html), **Assign ×3** de [colorer](https://help.malighting.com/grandMA2/en/help/key_keyword_appearance.html). Toucher ensuite la cible dans Sélection ou un bouton E de la banque. On peut aussi entrer le type, le numéro puis Please. Le clavier iPadOS ou le sélecteur de couleur apparaît pour un objet compatible. Une affectation peut se composer avec **Assign Sequ 2** puis le bouton d’un exécuteur. Vérifier les droits et les éventuelles demandes de la console. Les menus, les appuis longs et les combinaisons simultanées d’une surface matérielle ne sont pas tous reproduits.
 4. **Masters** permet de choisir dans la banque visible un exécuteur déjà affecté au Grand Master sur MA2. Wing ne peut pas vérifier son affectation. Sans association, le fader et B.O. restent inactifs. B.O. demande confirmation avant de descendre l’exécuteur choisi à zéro. L’association est temporaire.
 
 L’interface est une adaptation tactile. Elle ne reproduit ni les menus système de MA2, ni la totalité des couches et confirmations de la console. L’indication « Envoyé » indique uniquement un envoi par la tablette.
@@ -23,11 +25,11 @@ Le moniteur reproduit les six ou quinze faders, l’état des commandes et les e
 
 Le [guide xtool](Support/README.md) utilise les mêmes sources que Playgrounds. Sous Windows, la construction d’une IPA et la signature Apple sont deux étapes distinctes. Une IPA non signée ne s’installe pas directement.
 
-## Version 0.3 · Sélections et encodeurs
+## Sélections et encodeurs
 
 Utiliser le ZIP et le relais de la **même version**. Connexion propose le clavier iPadOS et, en secours, le pavé intégré. Sur Windows, la case Mémoriser utilise le Gestionnaire d’identifiants dès le test de lecture ou le démarrage du relais. Le mot de passe MA reste sur Windows.
 
-Après un premier retour valide, le code de jumelage reste en mémoire pendant la session. Après perte du Wi-Fi, Wing réessaie après 1, 2, 4 puis 8 secondes, en lecture seule et sans rejouer les gestes. Au retour de veille, vérifier les niveaux avant de toucher Activer. Déconnecter ou passer en démo arrête les tentatives. Si l’app a été fermée ou le relais redémarré, saisir à nouveau le code. Windows affiche séparément le dernier niveau demandé par l’iPad et le niveau lu sur onPC.
+Après un premier retour valide, le code de jumelage reste en mémoire pendant la session. Après perte du Wi-Fi, Wing réessaie après 1, 2, 4 puis 8 secondes, sans rejouer les gestes. Les commandes précédemment activées reviennent au premier retour valide de la banque. Un verrouillage volontaire reste en vigueur. Déconnecter ou passer en démo arrête les tentatives. Si l’app a été fermée ou le relais redémarré, saisir à nouveau le code. Windows affiche séparément le dernier niveau demandé par l’iPad et le niveau lu sur onPC.
 
 Depuis les deux surfaces, ouvrir **Sélection**. Les pages proposent 24 cases et un accès numérique. Les noms et les états dépendent des données du show. Les effets sont accessibles par numéro sur MA2, le client Web Remote local n’expose pas de grille d’effets. Les données de démonstration sont fictives. Les presets utilisent la catégorie active dans MA2 en lecture seule. Une fois les commandes activées, ouvrir une catégorie de presets sélectionne le type correspondant sur la console.
 
@@ -43,28 +45,24 @@ Le fader 1 « Auto PC » oscille et les autres faders renvoient les gestes vers 
 
 ## Premier essai
 
-1. Sur iPad, décompresser `Wing-iPad.zip` dans Fichiers et ouvrir `Wing-040.swiftpm` dans Swift Playground. Lancer en paysage, en plein écran, sur iPadOS 17 ou ultérieur. Si le projet ne démarre pas, essayer `Wing-Compact.zip` puis `Wing-040-Compact.swiftpm`. Conserver l’ancienne version séparément.
+1. Sur iPad, décompresser `Wing-iPad.zip` dans Fichiers et ouvrir `Wing-050.swiftpm` dans Swift Playground. Lancer en paysage, en plein écran, sur iPadOS 17 ou ultérieur. Si le projet ne démarre pas, essayer `Wing-Compact.zip` puis `Wing-050-Compact.swiftpm`. Conserver l’ancienne version séparément.
 2. En démo, passer de Command Wing à Fader Wing. Les six ou quinze faders se déplacent par glissement relatif. Le pavé compose une ligne locale. « Please » la valide, « Reset » efface la saisie. En démo, la commande reste affichée sans être exécutée.
 3. Sur un show de test hors exploitation, ouvrir grandMA2 onPC. Dans Setup → Console → Global Settings → Remotes, choisir Login Enabled. Utiliser un utilisateur de show dédié autorisé pour Web Remote. Vérifier son accès dans un navigateur sur le PC.
 4. Lancer `WingRelay.exe` sur Windows. Choisir l’adresse IPv4 de la carte reliée à l’iPad. Laisser 127.0.0.1 pour onPC sur le même PC. Entrer les identifiants du show sur le PC et cliquer sur « Tester la lecture ». Les six premières positions de la page 1 doivent apparaître. Un tiret indique un niveau indisponible.
 5. Démarrer le relais. Dans Wing, toucher le bouton réseau « Démo », autoriser le réseau local, sélectionner le PC puis saisir le code affiché. Un seul client à la fois. Ne pas exposer ce port à Internet. OSC et Web Remote circulent sans chiffrement, sur un réseau de régie privé et isolé.
 6. Rester en lecture seule. Choisir la même page et les mêmes exécuteurs que la Wing. Faire bouger un fader physique et vérifier le sens et la valeur sur l’iPad. La page est choisie sur la tablette indépendamment de la page physique. L’iPad suit la valeur remontée par onPC, pas la position mécanique si elle est découplée.
-7. Sur un exécuteur de test sans sortie de scène, activer les commandes. Vérifier un seul fader puis un bouton à maintien. Les étiquettes des trois boutons dépendent du show. Après un changement de banque, réactiver les commandes. Une commande envoyée ne garantit pas son exécution. Contrôler le retour MA sur le PC.
+7. Sur un exécuteur de test sans sortie de scène, activer les commandes. Vérifier un seul fader puis un bouton à maintien. Les étiquettes des trois boutons dépendent du show. Vérifier que le mode choisi revient après un changement de banque. Une commande envoyée ne garantit pas son exécution. Contrôler le retour MA sur le PC.
 8. Arrêter le relais et remettre Remotes dans son état initial. Une rupture réseau déclenche une tentative de relâchement des boutons maintenus si onPC reste accessible. En cas de coupure du PC ou d’onPC, contrôler manuellement leur état.
 
 ## Architecture et choix
 
-- iPad ↔ PC via OSC 1.0 sur TCP, préfixe de taille sur 4 octets en ordre réseau. Les adresses /wing/hello, /wing/bank, /wing/arm, /wing/fader, /wing/key, /wing/command et /wing/ping desservent le relais. /wing/state et /wing/error renvoient une chaîne OSC. L’état est un instantané JSON. Pages et exécuteurs sont indexés à partir de zéro sur le fil. L’interface commence à 1.
+- iPad ↔ PC via OSC 1.0 sur TCP, préfixe de taille sur 4 octets en ordre réseau. Les adresses /wing/hello, /wing/bank, /wing/arm, /wing/fader, /wing/key, /wing/press, /wing/program, /wing/command et /wing/ping desservent le relais. /wing/state et /wing/error renvoient une chaîne OSC. L’état est un instantané JSON. Pages et exécuteurs sont indexés à partir de zéro sur le fil. L’interface commence à 1.
 - PC ↔ onPC via WebSocket local. L’adaptateur reprend le format observé dans le client Web Remote de la 3.9.63.6. Il demande les playbacks toutes les 60 ms après réception de la réponse précédente. Le débit réel reste à mesurer. La tablette interrompt la session après 800 ms sans retour en fonctionnement normal. Aucun réenvoi automatique de commande après reconnexion.
 - Le Web Remote est documenté, son format WebSocket interne peut évoluer. Une connexion directe iPad → Web Remote serait possible à étudier, mais le relais isole ce format et conserve le compte MA côté PC. Le MSC sur Ethernet renvoie seulement certaines positions. Telnet sert aux commandes sans offrir directement un miroir complet des playbacks. Un plugin Lua impliquerait du code dans chaque show. Le relais actuel ne nécessite aucun plugin de show.
 
 ## Vérification au 22 décembre 2026
 
-Le premier projet a démarré dans Swift Playground. Le fader 1 du simulateur Windows a bien bougé sur l’iPad. Un profil de test Web Remote sur onPC 3.9.63.6 a permis de lire une page réelle et de jumeler la tablette avec le relais 0.3.1. Le pilotage bidirectionnel sur matériel et les nouvelles vues de la 0.4 restent à valider.
-
-La version 0.3 a été compilée pour iPad arm64 avec xtool 1.26 et le SDK iOS 27.1 sous Windows via WSL. L’archive IPA a été contrôlée hors appareil. L’authentification Apple a renvoyé -29004. La signature, l’installation USB et les essais sur iPad de ces nouvelles vues restent à faire. Le ZIP pour Swift Playgrounds est indépendant de cette signature.
-
-Les 28 tests Windows incluent le jumelage sur la boucle locale, le retour de 15 faders, la reconnexion, les filtres de commandes et un essai du coffre sous Windows avec des données fictives. Les tests de protocole utilisent un serveur simulé.
+Les essais sur onPC 3.9.63.6 ont vérifié le retour des niveaux et des mots-clés après Assign, Goto, Select, Preset et la saisie de numéros. Sous Windows, les 36 tests couvrent notamment les échanges simulés, le coffre et le redémarrage du relais. Les tests Swift couvrent la reconnexion, les touches et les cibles. Le projet pour Swift Playground a été compilé pour iPad arm64 hors appareil. Restent à tester sur matériel la signature Apple, l’interface tactile 0.5, la liaison depuis un vrai Mac et les éditions de show.
 
 ## Développement sous Windows
 

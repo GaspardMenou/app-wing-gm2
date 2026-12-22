@@ -1,40 +1,10 @@
 import SwiftUI
 import Foundation
 
-// Commands are composed locally. The relay checks the same restricted edit syntax.
-enum DeskLine {
-    static let edits: Set<String> = ["Store", "Update", "Assign", "Move", "Copy", "Delete", "Macro"]
-    static func needsConfirmation(_ line: String) -> Bool {
-        guard let first = line.split(separator: " ").first else { return false }
-        return edits.contains(String(first))
-    }
-    static func validEdit(_ line: String) -> Bool {
-        let n = #"[0-9]{1,5}(?:\.[0-9]{1,5}){0,2}"#
-        let obj = "(?:Group|Preset|Exec|Sequence|Cue|Effect|View)"
-        let pattern = "^(?:(?:Store|Update|Delete) \(obj) \(n)|Update|Macro \(n)|(?:Assign|Copy|Move) \(obj) \(n) At (?:\(obj) )?\(n))$"
-        return line.range(of: pattern, options: .regularExpression) != nil
-    }
-    static func appending(_ token: String, to line: String) -> String {
-        if token == "Esc" { return "" }
-        if token == "⌫" {
-            let text = line.trimmingCharacters(in: .whitespaces)
-            if text.last?.isLetter == true {
-                return text.split(separator: " ").dropLast().joined(separator: " ")
-            }
-            return String(text.dropLast()).trimmingCharacters(in: .whitespaces)
-        }
-        let join = (token.first?.isNumber == true || token == ".")
-            && (line.last?.isNumber == true || line.last == ".")
-        let updated = line + (line.isEmpty || join ? "" : " ") + token
-        return updated.count <= 120 ? updated : line
-    }
-}
-
 private enum ConsolePaint {
     static let gold = Color(red: 0.87, green: 0.67, blue: 0.05)
     static let bg = Color(white: 0.098)
     static let edge = Color(white: 0.35)
-    static let aqua = Color(red: 0.37, green: 0.95, blue: 0.75)
 }
 
 private struct DeskKeyStyle: ButtonStyle {
@@ -61,10 +31,9 @@ struct EncodingDesk: View {
     @ObservedObject var desk: Desk
     let settings: () -> Void
     let live: (Int) -> Void
-    @State private var kind = "group"
-    @State private var page = 0
-    @State private var category = 2
-    @State private var keyRow = 0
+    @State private var library = false
+    @State private var chosen: String?
+    @State private var editor = false
     @State private var dialogLine = ""
     @State private var confirm = false
     @State private var message = ""
@@ -76,9 +45,6 @@ struct EncodingDesk: View {
     @State private var helpEdit = false
     private var writable: Bool { desk.ready && desk.armed }
     private let pools = ["group", "fixture", "preset", "effect"]
-    private let titles = ["Group", "Fixture", "Preset", "Effect"]
-    private let categories = ["All", "Dimmer", "Position", "Gobo", "Color", "Beam", "Focus", "Control", "Shapers", "Video"]
-
     var body: some View {
         GeometryReader { geo in
             let width = geo.size.width - 14
@@ -91,15 +57,25 @@ struct EncodingDesk: View {
             .font(.system(size: min(16, max(11, width / 83)), design: .rounded))
         }
         .background(ConsolePaint.bg.ignoresSafeArea())
-        .onAppear { browse() }
-        .onDisappear { desk.endBrowsing() }
-        .onChange(of: desk.demo) { _, _ in browse() }
-        .onChange(of: desk.canDisconnect) { _, _ in browse() }
+        .fullScreenCover(isPresented: $library, onDismiss: {
+            desk.endBrowsing()
+            if let chosen, writable, !desk.line.isEmpty { useTarget(chosen) }
+            chosen = nil
+        }) {
+            LibraryView(desk: desk, target: desk.line.isEmpty ? nil : choose)
+        }
+        .sheet(isPresented: $editor) {
+            ObjectEditor(command: dialogLine) { suffix in
+                guard writable, desk.line == dialogLine else { return }
+                desk.line = dialogLine + " " + suffix
+                desk.submit(program: true)
+            }
+        }
         .onChange(of: desk.ready) { _, ready in
-            if !ready { master = nil; confirm = false; blackout = false; message = "" }
+            if !ready { master = nil; confirm = false; editor = false; chosen = nil; blackout = false; message = "" }
         }
         .onChange(of: desk.armed) { _, armed in
-            if !armed { confirm = false; blackout = false; message = "" }
+            if !armed { confirm = false; editor = false; chosen = nil; blackout = false; message = "" }
         }
         .alert("Confirmer dans grandMA2", isPresented: $confirm) {
             Button("Annuler", role: .cancel) {}
@@ -112,103 +88,75 @@ struct EncodingDesk: View {
         .alert("Encodage", isPresented: $help) {
             Button("Fermer") {}
         } message: {
-            Text("Touche le bouton réseau pour jumeler le PC, puis Activer. Les touches composent une ligne à valider avec Please. Esc efface la ligne. Les cases de la grille sélectionnent directement les objets si la ligne est vide. En bas, choisis la rangée de boutons des exécuteurs. Les écrans Live donnent accès aux faders.")
+            Text("Réseau puis Activer. En mode MA2, les touches sont envoyées directement. At ×2 appelle Normal, Full donne 100 %. Assign ×2 renomme, ×3 colore. Touche ensuite un objet dans Sélection ou un bouton E sous les encodeurs. Esc annule la ligne.")
         }
     }
 
-    private func browse() {
-        desk.browse(kind, page: page, category: category)
+    private func openLibrary(_ kind: String) {
+        if desk.usingPanel && !desk.line.isEmpty { desk.editLocally(desk.line) }
+        if desk.libraryKind != kind { desk.libraryPage = 0 }
+        desk.libraryKind = kind
+        library = true
+    }
+
+    private func choose(_ kind: String, _ id: String) {
+        chosen = DeskLine.targeting(kind, id, after: desk.line)
     }
 
     private func left(height: CGFloat) -> some View {
-        let row = max(34, min(46, height * 0.052))
-        return VStack(spacing: 3) {
+        let row = max(34, min(46, height * 0.058))
+        return VStack(spacing: 4) {
             MAEncoders(desk: desk).frame(height: height * 0.302)
-            poolHeader.frame(height: row)
-            poolCells
+            HStack(spacing: 5) {
+                Button("‹") { pageBank(-1) }.frame(width: 48).disabled(desk.bank.first == 0)
+                Text("PAGE \(desk.bank.page+1)   ·   EXEC \(desk.bank.first+1) – \(desk.bank.first+6)")
+                    .font(.subheadline.monospacedDigit().bold()).lineLimit(1).minimumScaleFactor(0.65)
+                    .frame(maxWidth: .infinity)
+                Button("›") { pageBank(1) }.frame(width: 48).disabled(desk.bank.first >= 84)
+                Button { openLibrary("group") } label: {
+                    Label("Sélection", systemImage: "square.grid.3x3")
+                }.frame(maxWidth: 134)
+            }
+            .buttonStyle(DeskKeyStyle()).frame(height: row)
+            HStack(spacing: 3) {
+                ForEach(desk.bank.indices, id: \.self) { id in
+                    if let strip = desk.strips.first(where: { $0.id == id }) {
+                        Channel(desk: desk, strip: strip, compact: true, target: target(for: id))
+                    } else {
+                        Text("\(id+1)").foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .overlay(RoundedRectangle(cornerRadius: 4).stroke(ConsolePaint.edge))
+                    }
+                }
+            }
+            .id("\(desk.bank.page)-\(desk.bank.first)-\(desk.armed)")
+            .disabled(!writable)
             commandBar.frame(height: row)
-            executors.frame(height: height * 0.245)
         }
     }
 
-    private var poolHeader: some View {
-        HStack(spacing: 3) {
-            ForEach(pools.indices, id: \.self) { i in
-                Button(titles[i]) {
-                    kind = pools[i]
-                    page = 0
-                    browse()
-                }.buttonStyle(DeskKeyStyle(selected: kind == pools[i]))
-            }
-            if kind == "preset" {
-                Menu(categories[category]) {
-                    ForEach(categories.indices, id: \.self) { n in
-                        Button(categories[n]) { category = n; page = 0; browse() }
-                    }
-                }.buttonStyle(DeskKeyStyle(selected: true))
-            }
-            Button("‹") { page -= 1; browse() }
-                .buttonStyle(DeskKeyStyle()).frame(width: 40).disabled(page == 0)
-            Text("\(page * 24 + 1)–\(min(9999, page * 24 + 24))")
-                .monospacedDigit().lineLimit(1).minimumScaleFactor(0.55).frame(maxWidth: 72)
-            Button("›") { page += 1; browse() }
-                .buttonStyle(DeskKeyStyle()).frame(width: 40).disabled(page >= 415)
+    private func target(for id: Int) -> (() -> Void)? {
+        guard !desk.line.isEmpty else { return nil }
+        return {
+            guard writable, !desk.line.isEmpty else { return }
+            useTarget(DeskLine.targeting("Exec", "\(desk.bank.page+1).\(id+1)", after: desk.line))
         }
     }
 
-    private var poolCells: some View {
-        VStack(spacing: 3) {
-            ForEach(0..<3, id: \.self) { r in
-                HStack(spacing: 3) {
-                    ForEach(0..<8, id: \.self) { c in
-                        poolCell(slot: r * 8 + c)
-                    }
-                }
-            }
-        }
-    }
-
-    private func poolCell(slot: Int) -> some View {
-        let item = desk.libraryItems.first(where: { $0.slot == slot })
-        let n = page * 24 + slot + 1
-        let numbered = kind == "effect" && n <= 9999
-        let selected = item?.selected == true
-        let number = item?.number ?? String(n)
-        let active = item != nil || numbered
-        return Button {
-            if !desk.line.isEmpty {
-                let keyword = kind.capitalized
-                if desk.line.split(separator: " ").last.map(String.init) != keyword { tap(keyword) }
-                tap(number)
-            } else if item != nil { desk.pick(slot) }
-            else if numbered { desk.pickNumber(n) }
-        } label: {
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 1) {
-                    Text(n > 9999 ? "" : number).monospacedDigit().foregroundStyle(selected ? Color.yellow : Color.secondary)
-                    Spacer(minLength: 0)
-                    if selected { Circle().fill(Color.yellow).frame(width: 7, height: 7) }
-                }
-                Text(item?.name ?? (numbered ? "FX \(n)" : ""))
-                    .fontWeight(.semibold).lineLimit(2).minimumScaleFactor(0.55)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            .padding(4)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(selected ? Color(white: 0.24) : active ? Color(white: 0.145) : Color(white: 0.105))
-            .clipShape(RoundedRectangle(cornerRadius: 4))
-            .overlay(RoundedRectangle(cornerRadius: 4).stroke(selected ? Color.blue : ConsolePaint.edge, lineWidth: selected ? 2 : 1))
-        }
-        .buttonStyle(.plain)
-        .disabled(!writable || !active)
+    private func useTarget(_ command: String) {
+        desk.editLocally(command)
+        let first = command.split(separator: " ").first
+        if ["Assign","Move","Copy"].contains(first.map(String.init) ?? "") &&
+            !DeskLine.validEdit(command) { return }
+        validate(targeted: true)
     }
 
     private var commandBar: some View {
         let status = message.isEmpty ? desk.last : message
-        let prompt = desk.line.isEmpty ? (status.isEmpty ? desk.libraryStatus : status) : desk.line
+        let prompt = desk.line.isEmpty ? status : desk.line
         return HStack(spacing: 6) {
             Circle().fill(writable ? Color.yellow : Color.gray).frame(width: 12, height: 12)
-            Text("[\(kind.capitalized)]> \(prompt)").font(.system(.subheadline, design: .monospaced))
+            Text("[\(desk.nativeKeys ? "MA2" : desk.demo ? "Démo" : "Local")]> \(prompt)").font(.system(.subheadline, design: .monospaced))
                 .lineLimit(1).truncationMode(.head).minimumScaleFactor(0.7)
             Spacer(minLength: 0)
             Button("⌫") { tap("⌫") }.frame(width: 42).buttonStyle(DeskKeyStyle())
@@ -224,54 +172,9 @@ struct EncodingDesk: View {
         .background(LinearGradient(colors: [Color(red: 0, green: 0.24, blue: 0.21), Color(red: 0, green: 0.38, blue: 0.34)], startPoint: .top, endPoint: .bottom))
     }
 
-    private var executors: some View {
-        VStack(spacing: 3) {
-            HStack(spacing: 3) {
-                ForEach(desk.bank.indices, id: \.self) { id in
-                    executor(id)
-                }
-            }
-            HStack(spacing: 3) {
-                Button("‹") { pageBank(-1) }.disabled(desk.bank.first == 0)
-                Text("Exec \(desk.bank.first+1)–\(desk.bank.first+6)").lineLimit(1).minimumScaleFactor(0.65)
-                Button("›") { pageBank(1) }.disabled(desk.bank.first >= 84)
-                ForEach(0..<3, id: \.self) { n in
-                    Button("Key \(n+1)") { keyRow = n }.buttonStyle(DeskKeyStyle(selected: n == keyRow))
-                }
-            }
-            .buttonStyle(DeskKeyStyle())
-            .frame(height: 37)
-        }
-    }
-
     private func pageBank(_ step: Int) {
         master = nil
         desk.select(Bank(page: desk.bank.page, first: desk.bank.first + 6 * step, count: 6))
-    }
-
-    @ViewBuilder private func executor(_ id: Int) -> some View {
-        if let s = desk.strips.first(where: { $0.id == id }), s.keys.indices.contains(keyRow) {
-            let key = keyRow
-            VStack(spacing: 1) {
-                HStack(spacing: 2) {
-                    Text("\(id+1)")
-                    Spacer(minLength: 0)
-                    Text(s.level.map { String(format: "%.0f%%", $0 * 100) } ?? "—")
-                }
-                .monospacedDigit().padding(.horizontal, 3)
-                Text(s.name.isEmpty ? "—" : s.name).lineLimit(1).minimumScaleFactor(0.55)
-                    .foregroundStyle(s.running ? ConsolePaint.aqua : Color.white)
-                HoldKey(key: s.keys[key], primary: s.running) { down in desk.button(id, key, down: down) }
-                    .id("\(desk.bank.page)-\(id)-\(key)-\(desk.armed)")
-                    .frame(maxHeight: .infinity).disabled(!writable)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color(white: 0.13))
-            .overlay(RoundedRectangle(cornerRadius: 4).stroke(ConsolePaint.edge))
-        } else {
-            Text("\(id+1)").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
-                .overlay(RoundedRectangle(cornerRadius: 4).stroke(ConsolePaint.edge))
-        }
     }
 
     private var right: some View {
@@ -351,15 +254,14 @@ struct EncodingDesk: View {
     private func key(_ title: String, _ w: CGFloat, _ h: CGFloat, panel: Bool = false) -> some View {
         let local = ["Activer","Lock","Tools","Setup","Help","Réseau","Masters","Live\n6","Live\n15",
                      "List","Démo","onPC","Hors ligne","Page +","Page −","Esc","⌫"]
-        let selected = panel ? title.lowercased() == kind :
+        let selected = panel ? library && title.lowercased() == desk.libraryKind :
             title == "Activer" || title == "onPC" || title == "Démo" || desk.line.split(separator: " ").last.map(String.init) == title
         let big = title == "Please" || title.first?.isNumber == true
         let unavailable = title == "B.O." && mapped == nil || title == "Activer" && !desk.ready
-        return Button(title) {
+        let shown = title == "Assign" && ["Label", "Appearance"].contains(desk.line) ? desk.line : title
+        return Button(shown) {
             if panel {
-                kind = title.lowercased()
-                page = 0
-                browse()
+                openLibrary(title.lowercased())
             } else { tap(title) }
         }
         .font(.system(size: min(big ? 20 : 15, w * (big ? 0.39 : 0.29)), design: .rounded))
@@ -379,7 +281,7 @@ struct EncodingDesk: View {
         case "B.O.": if mapped != nil { blackout = true }
         case "Live\n6": live(6)
         case "Live\n15": live(15)
-        case "List": kind = "group"; page = 0; browse()
+        case "List": openLibrary("group")
         case "Clear\nSel.": desk.clearSelection()
         case "Page +", "Page −":
             let next = desk.bank.page + (title == "Page +" ? 1 : -1)
@@ -388,42 +290,42 @@ struct EncodingDesk: View {
                 desk.select(Bank(page: next, first: desk.bank.first, count: 6))
             }
         case "Please": validate()
-        case "Clear" where !desk.line.isEmpty: desk.line = ""; desk.last = ""
-        case "Esc": desk.line = ""; desk.last = ""
+        case "Esc": desk.press("Esc"); desk.last = ""
         default:
             if title.hasPrefix("Page\n") { message = "Page + / Page −"; return }
             let aliases = ["Go −":"GoBack","Go +":"Go","Highlt":"Highlight","Prvw":"Preview",
                            "Prev":"Previous","Sequ":"Sequence","<<<":"GoBack",">>>":"Go","−":"-"]
-            let token = aliases[title] ?? title
-            if desk.line.isEmpty && ["Clear","Previous","Next","Highlight","Solo","Blind","Freeze","Preview","Align"].contains(token) {
-                desk.line = token
-                desk.submit()
-            } else {
-                desk.line = DeskLine.appending(token, to: desk.line)
-            }
+            desk.press(aliases[title] ?? title)
         }
     }
 
-    private func validate() {
-        guard writable, !desk.line.isEmpty else { return }
-        if DeskLine.needsConfirmation(desk.line) {
-            guard DeskLine.validEdit(desk.line) else {
-                desk.last = "Objet ou numéro manquant"
-                message = "Vérifie la commande"
-                helpEdit = true
+    private func validate(targeted: Bool = false) {
+        guard writable else { return }
+        let line = desk.line
+        if DeskLine.editor(line) {
+            guard desk.demo || desk.panelVersion >= 1 else {
+                desk.editLocally("")
+                message = "Relais 0.5 requis"
                 return
             }
-            dialogLine = desk.line
-            confirm = true
+            dialogLine = line
+            editor = true
+        } else if !targeted && desk.usingPanel {
+            desk.press("Please")
+        } else if DeskLine.isEdit(line) {
+            guard DeskLine.validEdit(line) else { helpEdit = true; return }
+            if line.hasPrefix("Delete ") {
+                dialogLine = line
+                confirm = true
+            } else { desk.submit(program: true) }
         } else {
             if desk.demo {
-                let parts = desk.line.split(separator: " ")
+                let parts = line.split(separator: " ")
                 if parts.count == 2, let first = parts.first, let number = Int(parts[1]),
                    pools.contains(first.lowercased()), (1...9999).contains(number) {
-                    kind = first.lowercased()
-                    page = min(415, (number-1)/24)
-                    browse()
+                    desk.browse(first.lowercased(), page: min(415, (number-1)/24), category: desk.libraryCategory)
                     desk.pickNumber(number)
+                    desk.endBrowsing()
                 }
             }
             desk.submit()
@@ -494,12 +396,71 @@ struct EncodingDesk: View {
             let prefix = desk.line.components(separatedBy: " At ").first ?? ""
             let selection = prefix.hasPrefix("At ") || prefix == "At" ? "" :
                 prefix.hasSuffix(" At") ? String(prefix.dropLast(3)) : prefix
-            desk.line = DeskLine.appending("At \(level)", to: selection)
+            desk.editLocally(DeskLine.appending("At \(level)", to: selection))
         }
         .disabled(!writable)
         .alert("Commande incomplète", isPresented: $helpEdit) {
             Button("Fermer") {}
         } message: { Text("Précise l’objet et son numéro. Exemples possibles · Store Cue 1, Copy Group 1 At 2, Assign Sequence 1 At Exec 1.3.") }
+    }
+}
+
+private struct ObjectEditor: View {
+    let command: String
+    let send: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @State private var color = Color.orange
+    @FocusState private var focused: Bool
+    private var rename: Bool { command.hasPrefix("Label ") }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section(command) {
+                    if rename {
+                        TextField("Nouveau nom", text: $name)
+                            .focused($focused).autocorrectionDisabled().onSubmit { apply() }
+                        if !name.isEmpty && !DeskLine.validName(name) {
+                            Text("48 caractères maximum. Utilise des lettres, chiffres, espaces ou tirets.")
+                                .foregroundStyle(.orange)
+                        }
+                    } else {
+                        ColorPicker("Couleur du cadre", selection: $color, supportsOpacity: false)
+                        HStack {
+                            ForEach([Color.red, .orange, .yellow, .green, .cyan, .blue, .purple, .pink, .white], id: \.self) { swatch in
+                                Button { color = swatch } label: {
+                                    Circle().fill(swatch).frame(maxWidth: 44, minHeight: 40)
+                                        .overlay { if color == swatch { Image(systemName: "checkmark").foregroundStyle(.black) } }
+                                }.buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle(rename ? "Renommer" : "Apparence")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Annuler") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Appliquer") { apply() }.disabled(rename && !DeskLine.validName(name))
+                }
+            }
+            .onAppear { focused = rename }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private func apply() {
+        if rename {
+            guard DeskLine.validName(name) else { return }
+            send("\"\(name.trimmingCharacters(in: .whitespaces))\"")
+        } else {
+            let rgb = color.resolve(in: EnvironmentValues())
+            func percent(_ value: Float) -> Int { Int((min(1, max(0, value)) * 100).rounded()) }
+            send("/r=\(percent(rgb.red)) /g=\(percent(rgb.green)) /b=\(percent(rgb.blue))")
+        }
+        dismiss()
     }
 }
 

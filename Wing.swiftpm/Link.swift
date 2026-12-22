@@ -2,6 +2,84 @@ import Foundation
 import Network
 import SwiftUI
 
+enum DeskLine {
+    static let direct: Set<String> = ["Clear", "Previous", "Next", "Highlight", "Solo", "Blind", "Freeze", "Preview", "Align", "Full", "Set"]
+    static let names = ["GoBack":"GO_MINUS", "Go":"GO_PLUS", "Sequence":"SEQU", "Previous":"PREV",
+                        "Highlight":"HIGH", "Please":"ENTER", ".":"PUNKT", "+":"PLUS", "-":"MINUS"]
+    static func key(_ token: String) -> String {
+        return names[token] ?? token.uppercased()
+    }
+
+    // Local prediction is also used in the network-free demo.
+    static let cycles = [
+        "Assign":["Assign","Label","Appearance"], "Goto":["Goto","Load"],
+        "Group":["Group","World","Filter"], "Fixture":["Fixture","Selection"],
+        "Time":["Fade","Delay","Value"], "Cue":["Cue","Part"],
+        "Preset":["Preset","Attribute","Gel"], "Exec":["Exec","SpecialMaster"],
+        "Select":["Select","SelFix"], "Temp":["Temp","Toggle"],
+        "Page":["Page","ChannelPage","FaderPage","ButtonPage"],
+        "Channel":["Channel","Dmx","DmxUniverse"], "On":["On","Call"],
+        "If":["IfOutput","IfActive","IfProg","If"], "Learn":["Learn","Rate1"]
+    ]
+    static func preview(_ token: String, _ line: String) -> String {
+        if token == "Please" || token == "Esc" || token == "Clear" { return "" }
+        if line.isEmpty && direct.contains(token) { return "" }
+        let last = line.split(separator: " ").last.map(String.init) ?? ""
+        let prefix = String(line.dropLast(last.count))
+        if last == token {
+            if token == "At" { return prefix + "At 100" }
+            if token == "." { return prefix + "At 0" }
+            if token == "+" || token == "-" { return prefix + "At " + token + " 10" }
+        }
+        if let cycle = cycles[token] {
+            if let i = cycle.firstIndex(of: last == "Executor" ? "Exec" : last) {
+                return prefix + cycle[(i + 1) % cycle.count]
+            }
+            return appending(cycle[0], to: line)
+        }
+        return appending(token, to: line)
+    }
+
+    static let number = #"[0-9]{1,5}(?:\.[0-9]{1,5}){0,2}"#
+    static let object = "(?:Group|Preset|Exec|Executor|Sequence|Cue|Effect|View)"
+    static func editor(_ line: String) -> Bool {
+        line.range(of: "^(?:Label (?:\(object)|Fixture|Channel|Macro)|Appearance (?:\(object)|Macro)) \(number)$", options: .regularExpression) != nil
+    }
+    static func validName(_ name: String) -> Bool {
+        name.range(of: #"^[\p{L}\p{N}_ .()+’'-]{1,48}\z"#, options: .regularExpression) != nil
+            && !name.trimmingCharacters(in: .whitespaces).isEmpty
+    }
+    static func isEdit(_ line: String) -> Bool {
+        ["Store","Update","Delete","Macro","Copy","Move","Assign","Label","Appearance"].contains(line.components(separatedBy: " ")[0])
+    }
+    static func validEdit(_ line: String) -> Bool {
+        let n = number, obj = object
+        let pattern = "^(?:(?:Store|Update|Delete) \(obj) \(n)|Update|Macro \(n)|Assign (?:Exec|Executor) \(n)|(?:Assign|Copy|Move) \(obj) \(n) At (?:\(obj) )?\(n))$"
+        return line.range(of: pattern, options: .regularExpression) != nil
+    }
+    static func targeting(_ kind: String, _ id: String, after line: String) -> String {
+        let last = line.split(separator: " ").last.map(String.init)
+        let hasKind = last == kind || (kind == "Exec" && last == "Executor")
+        let needsAt = ["Assign","Copy","Move"].contains(line.components(separatedBy: " ")[0])
+            && line.last?.isNumber == true && !line.contains(" At ")
+        return line + (needsAt ? " At" : "") + (hasKind ? "" : " " + kind) + " " + id
+    }
+    static func appending(_ token: String, to line: String) -> String {
+        if token == "Esc" { return "" }
+        if token == "⌫" {
+            let text = line.trimmingCharacters(in: .whitespaces)
+            if text.last?.isLetter == true {
+                return text.split(separator: " ").dropLast().joined(separator: " ")
+            }
+            return String(text.dropLast()).trimmingCharacters(in: .whitespaces)
+        }
+        let join = (token.first?.isNumber == true || token == ".")
+            && (line.last?.isNumber == true || line.last == ".")
+        let updated = line + (line.isEmpty || join ? "" : " ") + token
+        return updated.count <= 120 ? updated : line
+    }
+}
+
 enum OSC {
     enum Arg {
         case i(Int), f(Double), s(String)
@@ -62,6 +140,8 @@ struct Snapshot: Decodable {
     let simulated: Bool?
     let layer: String?
     let library: PoolSnapshot?
+    let panelVersion, textRevision: Int?
+    let keyText: String?
 }
 
 struct LibraryItem: Identifiable, Codable, Equatable {
@@ -92,7 +172,7 @@ final class Desk: ObservableObject {
     @Published private(set) var encoders = EncoderState.sample("Position")
     @Published private(set) var encoderGroup = "Position"
     @Published private(set) var layer = "Value"
-    @Published var libraryKind = "fixture"
+    @Published var libraryKind = "group"
     @Published var libraryPage = 0
     @Published var libraryCategory = 2
     @Published var libraryItems = [LibraryItem]()
@@ -213,6 +293,14 @@ final class Desk: ObservableObject {
     // Kept only in memory. An unauthenticated attempt must never be retried.
     private var target: (endpoint: NWEndpoint, code: String)?
     private var validated = false
+    private var wantsControl = false
+    private var textRevision: Int?
+    private var lineFeedback: Task<Void, Never>?
+    private var lastKeyTime = ContinuousClock.now
+    private var localEntry = false
+    var usingPanel: Bool { nativeKeys && !localEntry }
+    @Published private(set) var nativeKeys = false
+    private(set) var panelVersion = 0
     private var suspended = false
     private var retrySeconds = 1
     private var deadline = ContinuousClock.now
@@ -223,6 +311,7 @@ final class Desk: ObservableObject {
     var ready: Bool { demo || (connected && !strips.isEmpty && ContinuousClock.now < deadline) }
 
     func close(_ message: String = "Déconnecté") {
+        wantsControl = false
         target = nil
         canDisconnect = false
         validated = false
@@ -233,7 +322,10 @@ final class Desk: ObservableObject {
     }
 
     private func stopTransport(_ message: String) {
-        lock()
+        disarm()
+        nativeKeys = false
+        textRevision = nil
+        panelVersion = 0
         socket?.cancel()
         socket = nil
         timer?.cancel()
@@ -284,7 +376,7 @@ final class Desk: ObservableObject {
     }
 
     func select(_ next: Bank) {
-        lock()
+        disarm()
         bank = next
         line = ""
         if demo {
@@ -396,6 +488,12 @@ final class Desk: ObservableObject {
                    state.strips.allSatisfy({ self.bank.indices.contains($0.id) && $0.keys.count == 3 }) {
                     self.validated = true
                     self.retrySeconds = 1
+                    self.panelVersion = state.panelVersion ?? 0
+                    if self.nativeKeys != (state.keyText != nil) { self.nativeKeys = state.keyText != nil }
+                    if let revision = state.textRevision, revision != self.textRevision {
+                        self.textRevision = revision
+                        if self.armed && !self.localEntry { self.reflect(state.keyText ?? "") }
+                    }
                     if self.strips != state.strips { self.strips = state.strips }
                     let status = state.simulated == true ? "Test réseau" : "En ligne"
                     if self.status != status { self.status = status }
@@ -411,6 +509,7 @@ final class Desk: ObservableObject {
                         if self.libraryStatus != pool.status { self.libraryStatus = pool.status }
                     }
                     self.deadline = .now + .milliseconds(800)
+                    if self.wantsControl && !self.armed { self.arm() }
                 }
                 self.receive(link, size: nil)
             }
@@ -418,6 +517,14 @@ final class Desk: ObservableObject {
     }
 
     func lock() {
+        wantsControl = false
+        disarm()
+    }
+
+    private func disarm() {
+        lineFeedback?.cancel()
+        line = ""
+        localEntry = false
         if armed && !demo { send("arm", .i(0)) }
         for token in held {
             send("key", .i(bank.page), .i(token / 3), .i(token % 3), .i(0))
@@ -429,7 +536,8 @@ final class Desk: ObservableObject {
     }
 
     func arm() {
-        if ready {
+        if ready && !armed {
+            wantsControl = !demo
             if !demo { send("arm", .i(1)) }
             armed = true
         }
@@ -460,11 +568,62 @@ final class Desk: ObservableObject {
         }
     }
 
+    private func reflect(_ text: String) {
+        lineFeedback?.cancel()
+        guard text != line else { return }
+        // Don't replace a triple-tap prediction with a slower echo of tap one or two.
+        let settle = lastKeyTime + .milliseconds(160)
+        if ["Assign","Label","Appearance"].contains(line) &&
+            ["Assign","Label","Appearance"].contains(text) && ContinuousClock.now < settle {
+            lineFeedback = Task { [weak self] in
+                do { try await Task.sleep(until: settle, clock: .continuous) } catch { return }
+                guard let self, self.armed, self.usingPanel else { return }
+                self.line = text
+            }
+        } else { line = text }
+    }
+
+    func editLocally(_ text: String) {
+        guard ready, armed else { return }
+        lineFeedback?.cancel()
+        if nativeKeys && !localEntry { send("press", .s("ESC")) }
+        localEntry = !text.isEmpty
+        line = text
+    }
+
+    func press(_ token: String) {
+        guard ready, armed else { return }
+        if token == "⌫" {
+            editLocally(DeskLine.appending(token, to: line))
+            return
+        }
+        if token == "Esc" { localEntry = false }
+        if usingPanel {
+            lineFeedback?.cancel()
+            lastKeyTime = .now
+            send("press", .s(DeskLine.key(token)))
+            last = "MA2 · " + token
+            // Only a preview while waiting for the authoritative MA2 text.
+            line = token == "At" && line.split(separator: " ").last == "At" ? "" : DeskLine.preview(token, line)
+            return
+        }
+        if token == "Please" { submit(); return }
+        if token == "Clear" && !line.isEmpty { editLocally(""); return }
+        let next = DeskLine.preview(token, line)
+        line = next
+        if DeskLine.direct.contains(token) || ["At 100", "At 0", "At + 10", "At - 10"].contains(next) ||
+            next.hasSuffix(" At 100") {
+            if line.isEmpty { line = token }
+            submit()
+        }
+    }
+
     func submit(program: Bool = false) {
         let command = line.trimmingCharacters(in: .whitespaces)
         guard ready, armed, !command.isEmpty, command.count <= 120 else { return }
         if !demo { send(program ? "program" : "command", .s(command)) }
         last = (demo ? "Simulation · " : "Envoyé · ") + command
+        localEntry = false
         line = ""
     }
 }

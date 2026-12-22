@@ -85,6 +85,8 @@ class Console:
         # Required by the MA2 login format. Never logged or sent to the iPad.
         self.digest = hashlib.md5(password.encode(), usedforsecurity=False).hexdigest()
         self.session = 0
+        self.key_text = ""
+        self.text_revision = 0
 
     async def send(self, **fields):
         # MA2 3.9.63 ignores requestType with spaced JSON separators.
@@ -104,8 +106,26 @@ class Console:
                     return data
                 if data.get("session", self.session) != self.session or data.get("forceLogin") and kind:
                     raise ValueError("Session MA interrompue")
+                # MA2 may attach the command line to a playback or encoder reply.
+                if isinstance(data.get("text"), str):
+                    self.key_text = data["text"].strip()[:256]
+                    self.text_revision += 1
                 if kind and data.get("responseType") == kind:
                     return data
+
+    async def press(self, name):
+        # Match the down/up semantics of the MA2 Web Remote keypad.
+        values = (0,) if name in ("NEXT", "PREV") else (1,) if name == "SET" else (1, 0)
+        options = {"autoSubmit": True} if name in ("SET", "HIGH", "SOLO") else {}
+        async def event(value):
+            await self.send(requestType="keyname", keyname=name, value=value, maxRequests=0, **options)
+        await event(values[0])
+        if len(values) == 2:
+            # MA2 can merge down and up in the same scan and lose the tap.
+            try:
+                await asyncio.sleep(.030)
+            finally:
+                await event(0)
 
     async def __aenter__(self):
         if self.user.casefold() == "administrator":

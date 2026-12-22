@@ -10,3 +10,8 @@ __pycache__/
 Livrables/
 /xtool/
 /.bsp/
+Support/Local.xcconfig
+*.mobileprovision
+*.p12
+*.ipa
+*.xcresult/

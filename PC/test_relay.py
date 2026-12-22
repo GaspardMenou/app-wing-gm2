@@ -47,6 +47,10 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
             elif kind == "login":
                 assert '"requestType":"login"' in message and data["session"] == 123
                 await ws.send('{"responseType":"login","result":true}')
+            elif kind == "keyname":
+                await self.events.put(data)
+                if data["value"] == 0:
+                    await ws.send(json.dumps(dict(text={"ASSIGN":"Assign ", "ESC":""}.get(data["keyname"], ""))))
             elif kind == "playbacks":
                 self.requests.append(data)
                 await ws.send(json.dumps(playback(data["startIndex"][0], data["itemsCount"][0], self.value)))
@@ -141,6 +145,47 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         for action in ["Fixture 1 Thru 7 At 30", "Previous", "GoBack Exec 1.3", "Goto Cue 3", "Highlight"]:
             self.send("command", action)
             self.assertEqual((await self.event())["command"], action)
+
+    async def test_panel_text_inside_playback_reply(self):
+        from unittest.mock import AsyncMock
+        console = Console("127.0.0.1", "test", "test")
+        console.ws = AsyncMock()
+        console.ws.recv.return_value = json.dumps(dict(playback(0, 6), text="Appearance "))
+        self.assertEqual(len(await console.read(Bank(0, 0, 6))), 6)
+        self.assertEqual((console.key_text, console.text_revision), ("Appearance", 1))
+
+    async def test_native_keys_and_command_line(self):
+        state = await self.begin()
+        self.assertEqual(state["panelVersion"], 1)
+        self.send("press", "FULL")
+        self.send("arm", 1)
+        self.send("press", "not a key")
+        self.send("press", "ASSIGN", 1)
+        self.send("press", "ASSIGN")
+        for value in (1, 0):
+            event = await self.event()
+            self.assertEqual((event["keyname"], event["value"]), ("ASSIGN", value))
+        async with asyncio.timeout(1):
+            while (await self.snapshot())["keyText"] != "Assign":
+                pass
+        self.send("arm", 0)
+        for value in (1, 0):
+            event = await self.event()
+            self.assertEqual((event["keyname"], event["value"]), ("ESC", value))
+        async with asyncio.timeout(1):
+            while (await self.snapshot())["keyText"]:
+                pass
+
+    async def test_panel_edit_values(self):
+        await self.begin()
+        self.send("arm", 1)
+        for line in ['Label Group 1 "A"; Off', 'Label Group 1 "A\nB"', 'Label Show 1 "X"',
+                     "Appearance Group 1 /r=101 /g=0 /b=0", "Appearance Group 2 Thru 9"]:
+            self.send("program", line)
+        for line in ['Label Group 3 "Contre été"', "Appearance Preset 2.4 /r=100 /g=25 /b=0",
+                     "Assign Sequence 2 At Executor 3.6"]:
+            self.send("program", line)
+            self.assertEqual((await self.event())["command"], line)
 
     async def test_reconnect_after_interruption(self):
         await self.begin()

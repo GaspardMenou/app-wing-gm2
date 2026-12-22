@@ -12,15 +12,27 @@ from console import Bank, GROUPS
 from surface import Surface, LAYERS
 
 PORT = 9072
+PANEL_KEYS = frozenset((
+    "0 1 2 3 4 5 6 7 8 9 PUNKT PLUS MINUS THRU IF AT FULL HIGH ENTER ESC "
+    "CLEAR PREV NEXT SET SOLO ON OFF ASSIGN COPY TIME PAGE MACRO DELETE GOTO "
+    "GO_PLUS GO_MINUS PAUSE SELECT FIXTURE SEQU CUE PRESET EDIT UPDATE EXEC "
+    "STORE GROUP CHANNEL EFFECT MOVE BLIND FREEZE ALIGN TEMP FIX TOP LEARN "
+    "PREVIEW UP DOWN VIEW"
+).split())
 COMMAND = re.compile(
-    r"(?:Fixture|Channel|Group|Preset|Exec|Select|GoBack|Goto|Go|Off|Clear|Thru|At|Full|Time|"
+    r"(?:Fixture|Channel|Group|Preset|Executor|Exec|Select|GoBack|Goto|Go|Off|Clear|Thru|At|Full|Time|"
+    r"Load|Selfix|SelFix|Toggle|Fade|Delay|Value|World|Filter|SpecialMaster|Part|Attribute|Gel|"
     r"Sequence|Cue|Page|Effect|Next|Previous|Pause|On|Top|Temp|Fix|Learn|Blind|Freeze|"
     r"Preview|Highlight|Solo|Align|If|Up|Down|Set|View|Edit|[0-9 .+−-]){1,120}")
 # Only a single, explicitly numbered object is permitted for show edits.
 NUMBER = r"[0-9]{1,5}(?:\.[0-9]{1,5}){0,2}"
-OBJECT = r"(?:Group|Preset|Exec|Sequence|Cue|Effect|View)"
+OBJECT = r"(?:Group|Preset|Exec|Executor|Sequence|Cue|Effect|View)"
+PERCENT = r"(?:100|[0-9]{1,2})"
 PROGRAM = re.compile(
     rf"(?:(?:Store|Update|Delete) {OBJECT} {NUMBER}|Update|Macro {NUMBER}|"
+    rf'Label (?:{OBJECT}|Fixture|Channel|Macro) {NUMBER} "[\w .()+’\'-]{{1,48}}"|'
+    rf"Appearance (?:{OBJECT}|Macro) {NUMBER} /r={PERCENT} /g={PERCENT} /b={PERCENT}|"
+    rf"Assign (?:Exec|Executor) {NUMBER}|"
     rf"(?:Assign|Copy|Move) {OBJECT} {NUMBER} At (?:{OBJECT} )?{NUMBER})")
 
 
@@ -55,6 +67,12 @@ class Link:
         self.encoder_support = True
         self.surface = Surface(console)
         self.armed = False
+        self.using_keys = False
+
+    async def cancel_line(self):
+        if self.using_keys:
+            await self.console.press("ESC")
+            self.using_keys = False
 
     async def release(self):
         for key in list(self.held):
@@ -81,6 +99,7 @@ class Link:
         if address == "/wing/arm" and args == [0]:
             self.armed = False
             await self.release()
+            await self.cancel_line()
             return
         if (address == "/wing/key" and len(args) == 4 and all(type(x) is int for x in args)
                 and args[3] == 0 and tuple(args[:3]) in self.held):
@@ -93,6 +112,7 @@ class Link:
             if bank.valid():
                 self.armed = False
                 await self.release()
+                await self.cancel_line()
                 self.bank = bank
                 self.requested = None
                 self.strips = {}
@@ -103,6 +123,14 @@ class Link:
             self.armed = True
             return
         if not self.armed:
+            return
+        if address == "/wing/press":
+            if (len(args) == 1 and isinstance(args[0], str) and args[0] in PANEL_KEYS
+                    and hasattr(self.console, "press")):
+                await self.console.press(args[0])
+                self.using_keys = args[0] not in ("ESC", "ENTER")
+                await asyncio.sleep(.020)
+                self.next_read = 0
             return
         if address == "/wing/selectGroup" and len(args) == 1 and args[0] in GROUPS:
             await self.surface.command(f"PT {GROUPS.index(args[0]) + 1}")
@@ -129,6 +157,7 @@ class Link:
             line = args[0]
             syntax = PROGRAM if address == "/wing/program" else COMMAND
             if isinstance(line, str) and len(line) <= 120 and syntax.fullmatch(line):
+                await self.cancel_line()
                 await self.console.send(requestType="command", command=line.replace("−", "-"), maxRequests=0)
             return
         if len(args) < 3 or any(type(x) is not int for x in args[:2]):
@@ -181,6 +210,9 @@ class Link:
                     self.strips = strips
                     self.fresh_until = asyncio.get_running_loop().time() + 0.8
                     state = dict(page=bank.page, first=bank.start, count=bank.count, strips=list(strips.values()))
+                    state["panelVersion"] = 1
+                    if hasattr(self.console, "press"):
+                        state.update(keyText=self.console.key_text, textRevision=self.console.text_revision)
                     state.update(group=self.group, encoders=self.encoders,
                                  library=self.surface.snapshot(), layer=self.surface.layer,
                                  simulated=getattr(self.console, "simulated", False))
@@ -212,6 +244,12 @@ class Relay:
         self.code, self.factory, self.status = code, factory, status
         self.active = False
         self.clients = set()
+        self.last_feedback = 0.0
+
+    def observe(self, data):
+        self.last_feedback = asyncio.get_running_loop().time()
+        if self.monitor:
+            self.monitor(data)
 
     async def client(self, reader, writer):
         task = asyncio.current_task()
@@ -229,11 +267,12 @@ class Relay:
                 await writer.drain()
                 return
             self.active = accepted = True
+            self.last_feedback = 0.0
             self.status("iPad connecté · ouverture de session…")
             async with self.factory() as console:
                 self.status("Simulation · iPad connecté" if getattr(console, "simulated", False)
                             else "iPad et onPC connectés")
-                await Link(console, self.monitor).run(reader, writer)
+                await Link(console, self.observe).run(reader, writer)
         except (asyncio.IncompleteReadError, ConnectionResetError):
             if accepted:
                 self.status("iPad déconnecté · en attente")

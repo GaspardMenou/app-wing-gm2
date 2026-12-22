@@ -25,6 +25,7 @@
 		A00000000000000000000026 /* EncodingDesk.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EncodingDesk.swift; sourceTree = "<group>"; };
 		A00000000000000000000027 /* Wing.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Wing.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A00000000000000000000028 /* Wing-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "Support/Wing-Info.plist"; sourceTree = "<group>"; };
+		A00000000000000000000029 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = "Support/Signing.xcconfig"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -42,6 +43,7 @@
 			children = (
 				A00000000000000000000004 /* Wing.swiftpm */,
 				A00000000000000000000028 /* Wing-Info.plist */,
+				A00000000000000000000029 /* Signing.xcconfig */,
 				A00000000000000000000005 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -171,18 +173,18 @@
 		};
 		A00000000000000000000042 /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = A00000000000000000000029 /* Signing.xcconfig */;
 			buildSettings = {
 				"ARCHS[sdk=iphoneos*]" = arm64;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 6;
+				CURRENT_PROJECT_VERSION = 7;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Support/Wing-Info.plist";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UIRequiresFullScreen = YES;
 				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks",);
-				MARKETING_VERSION = 0.4;
-				PRODUCT_BUNDLE_IDENTIFIER = fr.gaspardmenou.wing;
+				MARKETING_VERSION = 0.5;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
@@ -192,18 +194,18 @@
 		};
 		A00000000000000000000043 /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = A00000000000000000000029 /* Signing.xcconfig */;
 			buildSettings = {
 				"ARCHS[sdk=iphoneos*]" = arm64;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 6;
+				CURRENT_PROJECT_VERSION = 7;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Support/Wing-Info.plist";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UIRequiresFullScreen = YES;
 				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks",);
-				MARKETING_VERSION = 0.4;
-				PRODUCT_BUNDLE_IDENTIFIER = fr.gaspardmenou.wing;
+				MARKETING_VERSION = 0.5;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;

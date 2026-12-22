@@ -4,6 +4,7 @@ import secrets
 import socket
 import sys
 import threading
+import mac_access
 from zeroconf import IPVersion, ServiceInfo
 from zeroconf.asyncio import AsyncZeroconf
 
@@ -27,9 +28,24 @@ def advertisement(host):
                        server=f"wing-{host.replace('.', '-')}.local.")
 
 
-async def serve(host, code, factory, status, stop, monitor=None, ready=None):
+async def serve(host, code, factory, status, stop, monitor=None, ready=None, mac=False):
     relay = Relay(code, factory, status, monitor)
     server = await asyncio.start_server(relay.client, host, PORT)
+    maintenance = None
+
+    async def restart():
+        nonlocal server
+        if relay.active or relay.clients or stop.is_set():
+            return False
+        server.close()
+        try:
+            server = await asyncio.start_server(relay.client, host, PORT)
+        except OSError:
+            stop.set()
+            return False
+        status("Relais redémarré depuis le Mac · code inchangé")
+        return True
+
     async with server:
         mdns = None
         try:
@@ -39,13 +55,23 @@ async def serve(host, code, factory, status, stop, monitor=None, ready=None):
                 status(f"Bonjour actif · {host} · TCP {PORT}")
             except Exception:
                 status(f"Bonjour indisponible · saisir {host} sur l’iPad")
+            if mac:
+                try:
+                    maintenance = await mac_access.listen(relay, restart)
+                    status("Accès Mac actif · diagnostic et redémarrage par Tailscale")
+                except Exception:
+                    status("Accès Mac indisponible · vérifier Tailscale et le Mac associé")
             if ready:
                 ready()
             while not stop.is_set():
                 await asyncio.sleep(.1)
         finally:
+            if maintenance:
+                maintenance.close()
+                await maintenance.wait_closed()
             server.close()
             await relay.stop()
+            await server.wait_closed()
             if mdns is not None:
                 await mdns.async_close()
 
@@ -137,7 +163,7 @@ class Wing(QWidget):
         icon.setPixmap(self.windowIcon().pixmap(38, 38))
         self.badge = label("", 13, GRAY, 600)
         layout.addLayout(row(icon, label("Wing Relay", 23, "#ffffff", 650),
-                             label("grandMA2 onPC    /    0.4", 13), None, self.badge))
+                             label("grandMA2 onPC    /    0.5", 13), None, self.badge))
         body = QHBoxLayout()
         body.setSpacing(16)
         layout.addLayout(body, 1)
@@ -179,6 +205,9 @@ class Wing(QWidget):
         left.addSpacing(5)
         left.addWidget(self.guide)
         left.addWidget(self.help)
+        self.mac = QCheckBox("Accès Mac via Tailscale")
+        self.mac.setToolTip("Diagnostic et redémarrage hors connexion iPad. Un seul Mac du même compte.")
+        left.addWidget(self.mac)
         left.addStretch()
         left.addWidget(self.check)
         self.run = QPushButton()
@@ -272,7 +301,7 @@ class Wing(QWidget):
 
     def idle(self):
         self.busy = False
-        for w in [*self.credentials, self.show_mode, self.test_mode, self.bind, self.run]:
+        for w in [*self.credentials, self.show_mode, self.test_mode, self.bind, self.run, self.mac]:
             w.setEnabled(True)
         self.remember.setEnabled(self.vault.backend is not None)
         if not self.bank.state.get("snapshot"):
@@ -366,7 +395,8 @@ class Wing(QWidget):
         self.note.setText("Vérification en lecture seule…" if test else "Démarrage…")
         self.action("Lecture…" if test else "Arrêter", True)
         self.run.setEnabled(not test)
-        for w in [*self.credentials, self.show_mode, self.test_mode, self.bind]:
+        mac = self.mac.isChecked()
+        for w in [*self.credentials, self.show_mode, self.test_mode, self.bind, self.mac]:
             w.setEnabled(False)
         code = str(10000000 + secrets.randbelow(90000000))
 
@@ -381,7 +411,7 @@ class Wing(QWidget):
                     asyncio.run(probe(factory, status, self.telemetry.emit))
                 else:
                     asyncio.run(serve(host, code, factory, status, self.stop,
-                                      self.telemetry.emit, lambda: self.ready.emit(code)))
+                                      self.telemetry.emit, lambda: self.ready.emit(code), mac))
                     status("Relais arrêté.")
             except ValueError as exc:
                 status(str(exc))
@@ -413,7 +443,11 @@ def main():
     app.setStyle("Fusion")
     smoke, demo = "--smoke-test" in sys.argv, "--simulate" in sys.argv
     window = Wing(smoke, demo)
+    window.mac.setChecked("--mac" in sys.argv)
     if smoke:
+        # Also exercise a frozen CredRead without displaying any credentials.
+        if "--check-vault" in sys.argv and not window.vault.load():
+            return 2
         window.grab()
         QTimer.singleShot(100, app.quit)
     else:
@@ -422,6 +456,8 @@ def main():
             index = sys.argv.index("--simulate")
             if index + 1 < len(sys.argv):
                 window.bind.setCurrentText(sys.argv[index + 1])
+            QTimer.singleShot(100, window.run.click)
+        elif "--onpc" in sys.argv and window.saved and window.saved.host == window.bind.currentText():
             QTimer.singleShot(100, window.run.click)
     return app.exec()
 
