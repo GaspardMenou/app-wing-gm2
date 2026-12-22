@@ -299,6 +299,49 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             Bank(0, 15, 15).decode(playback(0, 6))
 
+    def test_speed_reads_tempo_not_fader_percentage(self):
+        data = playback(0, 6, 50)
+        item = data["itemGroups"][0]["items"][0][0]
+        item["tt"]["t"] = "Speed 1"  # A user label alone is not evidence.
+        blocks = item["executorBlocks"]
+        blocks[0]["fader"].update(tt="Speed", vT="128,5 BPM")
+        blocks[1]["fader"].update(tt="SpeedMaster 2", vT="2 Hz")
+        blocks[2]["fader"].update(tt="Speed", vT="0.5s")
+        blocks[3]["fader"].update(tt="Speed", vT="50%")
+        blocks[4]["fader"].update(vT="80")
+        for i, key in enumerate(("DS", "HS", "Learn"), 1):
+            blocks[4][f"button{i}"] = {"t": key}
+        blocks[5]["fader"].update(tt="Master", vT="50")
+        strips = Bank(0, 0, 6).decode(data)
+        self.assertEqual([strips[i].get("bpm") for i in range(6)], [128.5, 120, 120, None, 80, None])
+        self.assertTrue(strips[3]["isSpeed"])
+        self.assertNotIn("isSpeed", strips[5])
+        self.assertTrue(all(s["level"] == .5 for s in strips.values()))
+
+    async def test_relative_dimmer_resolution_and_guards(self):
+        self.active_type = 1
+        await self.begin()
+        self.send("group", "Dimmer")
+        async with asyncio.timeout(2):
+            while not (state := await self.snapshot())["encoders"]:
+                pass
+        self.assertTrue(state["dimmerSteps"])
+        self.send("dimStep", "DIMMER", 1, 0)  # locked
+        self.send("arm", 1)
+        for args in [("PAN", 1, 1), ("DIMMER", 33, 1), ("DIMMER", -4, 2)]:
+            self.send("dimStep", *args)
+        for steps, fine, text in [(3, 0, "At + 1.5"), (3, 1, "At + 0.3"), (-1, 1, "At - 0.1")]:
+            self.send("dimStep", "DIMMER", steps, fine)
+            self.assertEqual((await self.event())["command"], text)
+        self.send("layer", "Fade")
+        self.assertEqual((await self.event())["command"], "Layer Fade")
+        async with asyncio.timeout(2):
+            while (await self.snapshot())["layer"] != "Fade":
+                pass
+        self.send("dimStep", "DIMMER", 1, 1)
+        await self.snapshot()
+        self.assertTrue(self.events.empty())
+
     def test_ma2_page_and_zero(self):
         data = playback(0, 5)
         data.update(iPage=1, responseSubType=2)

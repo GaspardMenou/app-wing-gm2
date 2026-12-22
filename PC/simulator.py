@@ -87,6 +87,9 @@ class Simulator:
             self.group = TYPES[int(value[3:])]
         elif match := re.fullmatch(r'Attribute "([^"]+)" At (-?[0-9.]+)', value):
             self.attributes["Value", match[1]] = float(match[2])
+        elif match := re.fullmatch(r'At ([+-]) (\d+\.\d)', value):
+            key = "Value", "Dimmer"
+            self.attributes[key] = min(100, max(0, self.attributes.get(key, 50.0) + float("".join(match.groups()))))
         elif value.startswith("Layer "):
             self.layer = value[6:]
         elif value in ("Clear", "ClearSelection"):

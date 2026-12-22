@@ -2,6 +2,7 @@
 import asyncio
 import hashlib
 import json
+import re
 from contextlib import suppress
 from dataclasses import dataclass
 
@@ -50,6 +51,32 @@ def decode_encoders(packet, group):
     return []
 
 
+def speed_readout(fader, keys):
+    """Keep the live formatted speed separate from the normalized fader travel."""
+    title = fader.get("tt") or ""
+    if isinstance(title, dict):
+        title = title.get("t")
+    title = str(title).strip().lower()
+    text = str(fader.get("vT", "")).strip().replace(",", ".")
+    buttons = {k["title"].strip().casefold() for k in keys}
+    speed = bool(re.search(r"\b(?:speed(?:\s*master)?|bpm)\s*\d*\b", title)
+                 or {"ds", "hs", "learn"} <= buttons
+                 or {"doublespeed", "halfspeed", "learn"} <= buttons)
+    match = re.fullmatch(r"(bpm\s*:?\s*)?(\d{1,6}(?:\.\d{1,6})?)\s*(bpm|hz|s|sec)?", text, re.I)
+    if match:
+        unit = (match[3] or "").lower()
+        if match[1] or unit == "bpm" or speed:
+            value = float(match[2])
+            if unit == "hz":
+                value *= 60
+            elif unit in ("s", "sec"):
+                value = 60 / value if value > 0 else None
+            return dict(isSpeed=True, bpm=value)
+    if speed:
+        return dict(isSpeed=True, bpm=0 if text.casefold() in ("stop", "stopped") else None)
+    return {}
+
+
 @dataclass(frozen=True)
 class Bank:
     page: int
@@ -89,7 +116,7 @@ class Bank:
                             keys.append(dict(title=str(key.get("t") or ""), active=selected(key.get("s"))))
                         strips[index] = dict(id=index, name=str((item.get("tt") or {}).get("t") or ""),
                                              running=selected(item.get("isRun")), level=level,
-                                             low=low, high=high, keys=keys)
+                                             low=low, high=high, keys=keys, **speed_readout(fader, keys))
         if not strips:
             raise ValueError("Aucun exécuteur lisible sur cette page")
         return strips

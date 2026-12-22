@@ -225,6 +225,18 @@ class Link:
                 self.revision += 1
                 self.encoders, self.next_read = [], 0
             return
+        if address == "/wing/dimStep" and len(args) == 3:
+            token, steps, fine = args
+            if (self.group == "Dimmer" and self.preset_type == 1 and self.encoders
+                    and token == self.encoders[0]["token"] and self.surface.layer in (None, "Value")
+                    and type(steps) is int and 0 < abs(steps) <= 32
+                    and type(fine) is int and fine in (0, 1)
+                    and not (self.using_keys and getattr(self.console, "key_text", ""))):
+                # Relative levels preserve differences across the selection.
+                delta = abs(steps) * (1 if fine else 5)
+                await self.surface.command(f"At {'+' if steps > 0 else '-'} {delta // 10}.{delta % 10}")
+                self.next_read = 0
+            return
         if address == "/wing/turn" and len(args) == 4:
             group, token, steps, fine = args
             if (self.group == group and type(steps) is int and 0 < abs(steps) <= 256
@@ -311,7 +323,7 @@ class Link:
                     state["panelVersion"] = 1
                     if hasattr(self.console, "press"):
                         state.update(keyText=self.console.key_text, textRevision=self.console.text_revision)
-                    state.update(group=self.group, encoders=self.encoders, followPresets=True,
+                    state.update(group=self.group, encoders=self.encoders, followPresets=True, dimmerSteps=True,
                                  controlEpoch=self.control_epoch,
                                  presetType=self.preset_type, directValues=True,
                                  assignVersion=1, assignmentReceipt=self.assignment_receipt,
