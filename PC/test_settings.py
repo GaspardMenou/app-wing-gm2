@@ -1,8 +1,9 @@
 import unittest
+import uuid
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from settings import Profile, Vault, VaultUnavailable, interfaces
+from settings import Profile, Vault, VaultUnavailable, interfaces, win32cred
 
 
 class SettingsTests(unittest.TestCase):
@@ -19,10 +20,24 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(record["Persist"], 2)
         self.assertEqual(record["Type"], 1)
         self.assertEqual(record["UserName"], "WingPad")
-        self.api.CredRead.return_value = record
+        self.assertIsInstance(record["CredentialBlob"], str)
+        self.api.CredRead.return_value = dict(record, CredentialBlob=record["CredentialBlob"].encode("utf-16-le"))
         self.assertEqual(self.vault.load(), self.profile)
         self.vault.forget()
         self.api.CredDelete.assert_called_once_with(record["TargetName"], 1, 0)
+
+    @unittest.skipIf(win32cred is None, "Windows Credential Manager required")
+    def test_windows_vault_round_trip(self):
+        # Never read or overwrite the user's real profile.
+        with patch("settings.TARGET", "WingRelay/Test/" + uuid.uuid4().hex):
+            vault = Vault()
+            self.assertIsNone(vault.load())
+            try:
+                vault.save(self.profile)
+                self.assertEqual(Vault().load(), self.profile)
+            finally:
+                vault.forget()
+            self.assertIsNone(Vault().load())
 
     def test_missing_and_failed_storage(self):
         missing = OSError()

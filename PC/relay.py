@@ -35,6 +35,7 @@ class Link:
     def __init__(self, console, monitor=None):
         self.monitor = monitor
         self.console = console
+        self.requested = None
         self.bank = None
         self.strips = {}
         self.held = set()
@@ -84,6 +85,7 @@ class Link:
                 self.armed = False
                 await self.release()
                 self.bank = bank
+                self.requested = None
                 self.strips = {}
                 return
         if not self.bank or asyncio.get_running_loop().time() > self.fresh_until or not self.strips:
@@ -130,6 +132,7 @@ class Link:
             if type(v) is float and math.isfinite(v) and 0 <= v <= 1:
                 value = strip["low"] + v * (strip["high"] - strip["low"])
                 await self.console.control(page, index, type=1, faderValue=value)
+                self.requested = (index, v)
         if address == "/wing/key" and len(args) == 4 and all(type(x) is int for x in args[2:]):
             button, down = args[2:]
             key = page, index, button
@@ -147,6 +150,8 @@ class Link:
         while True:
             bank = self.bank
             if bank:
+                # Associate only requests sent before this particular console read.
+                requested = self.requested
                 strips = await self.console.read(bank)
                 group = self.group
                 now = asyncio.get_running_loop().time()
@@ -172,7 +177,7 @@ class Link:
                     writer.write(frame("/wing/state", json.dumps(state, allow_nan=False)))
                     await asyncio.wait_for(writer.drain(), 1)
                     if self.monitor:
-                        self.monitor(dict(state, armed=self.armed))
+                        self.monitor(dict(state, armed=self.armed, requested=requested))
             await asyncio.sleep(0.06)
 
     async def run(self, reader, writer):
@@ -205,8 +210,12 @@ class Relay:
         try:
             address, args = await asyncio.wait_for(receive(reader), 4)
             if (address != "/wing/hello" or len(args) != 1 or not isinstance(args[0], str)
-                    or not hmac.compare_digest(args[0].encode(), self.code.encode()) or self.active):
+                    or not hmac.compare_digest(args[0].encode(), self.code.encode())):
                 writer.write(frame("/wing/error", "Code incorrect ou relais occupé"))
+                await writer.drain()
+                return
+            if self.active:
+                writer.write(frame("/wing/error", "Relais occupé"))
                 await writer.drain()
                 return
             self.active = accepted = True

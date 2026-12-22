@@ -74,6 +74,8 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         return await asyncio.wait_for(self.events.get(), 1)
 
     async def test_real_tcp_feedback_and_controls(self):
+        readings = []
+        self.relay.monitor = readings.append
         state = await self.begin()
         self.assertEqual(len(state["strips"]), 6)
         self.assertEqual(state["strips"][0]["level"], 0.35)
@@ -86,6 +88,17 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         self.send("fader", 0, 2, 1.5)
         self.send("fader", 0, 2, 0.5)
         self.assertEqual((await self.event())["faderValue"], 50)
+        self.value = 50
+        for _ in range(5):
+            report = await self.snapshot()
+            if readings[-1]["requested"] and report["strips"][2]["level"] == .50:
+                break
+        self.assertEqual(readings[-1]["requested"], (2, .5))
+        self.assertEqual(report["strips"][2]["level"], .50)
+        self.assertNotIn("requested", report)
+        self.value = 24
+        self.assertEqual((await self.snapshot())["strips"][2]["level"], .24)
+        self.assertEqual(readings[-1]["requested"], (2, .5))
         self.send("command", "Delete Show")
         self.send("command", "Fixture 1 At 30")
         self.assertEqual((await self.event())["command"], "Fixture 1 At 30")
@@ -112,6 +125,34 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         self.send("hello", "00000000")
         self.assertEqual((await receive(self.reader))[0], "/wing/error")
         self.assertFalse(self.relay.active)
+
+    async def test_reconnect_after_interruption(self):
+        await self.begin()
+        self.send("arm", 1)
+        self.send("fader", 0, 0, 0.5)
+        self.assertEqual((await self.event())["faderValue"], 50)
+        port = self.server.sockets[0].getsockname()[1]
+        for code, expected in [("00000000", "Code incorrect ou relais occupé"),
+                               ("12345678", "Relais occupé")]:
+            reader, writer = await asyncio.open_connection("127.0.0.1", port)
+            writer.write(frame("/wing/hello", code))
+            self.assertEqual(await receive(reader), ("/wing/error", [expected]))
+            writer.close()
+            await writer.wait_closed()
+        self.writer.close()
+        await self.writer.wait_closed()
+        async with asyncio.timeout(2):
+            while self.relay.active:
+                await asyncio.sleep(.01)
+        self.reader, self.writer = await asyncio.open_connection("127.0.0.1", port)
+        self.value = 42
+        self.assertEqual((await self.begin())["strips"][0]["level"], .42)
+        self.send("fader", 0, 0, .9)
+        await self.snapshot()
+        self.assertTrue(self.events.empty())
+        self.send("arm", 1)
+        self.send("fader", 0, 0, .75)
+        self.assertEqual((await self.event())["faderValue"], 75)
 
     def test_out_of_bank(self):
         with self.assertRaises(ValueError):

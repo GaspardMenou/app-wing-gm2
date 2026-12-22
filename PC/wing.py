@@ -137,7 +137,7 @@ class Wing(QWidget):
         icon.setPixmap(self.windowIcon().pixmap(38, 38))
         self.badge = label("", 13, GRAY, 600)
         layout.addLayout(row(icon, label("Wing Relay", 23, "#ffffff", 650),
-                             label("grandMA2 onPC    /    0.3.1", 13), None, self.badge))
+                             label("grandMA2 onPC    /    0.3.2", 13), None, self.badge))
         body = QHBoxLayout()
         body.setSpacing(16)
         layout.addLayout(body, 1)
@@ -204,6 +204,9 @@ class Wing(QWidget):
         self.wheels.setMinimumHeight(36)
         monitor.addLayout(row(label("Faders", 19, "#ffffff", 600), None, self.page))
         monitor.addWidget(self.bank, 1)
+        self.feedback = label("", 13, MINT, 600)
+        self.feedback.hide()
+        monitor.addWidget(self.feedback)
         monitor.addWidget(self.wheels)
         self.note = label("", 14, "#c8d2df")
         self.note.setWordWrap(True)
@@ -299,6 +302,14 @@ class Wing(QWidget):
     def show_state(self, data):
         self.stale.stop()
         self.bank.display(data)
+        request = (data or {}).get("requested")
+        self.feedback.setVisible(request is not None)
+        if request is not None:
+            index, wanted = request
+            actual = next((s["level"] for s in data["strips"] if s["id"] == index), None)
+            level = "—" if actual is None else f"{actual:.0%}"
+            source = "Simulation" if data.get("simulated") else "onPC"
+            self.feedback.setText(f"Fader {index+1}     ·     Dernier geste iPad  {wanted:.0%}     ·     {source}  {level}")
         if not data:
             self.page.setText("En attente de données")
             self.device.setText("En attente de l’iPad" if self.busy else "iPad hors ligne")
@@ -343,6 +354,8 @@ class Wing(QWidget):
             if profile != self.saved:
                 try:
                     self.vault.save(profile)
+                    if self.vault.load() != profile:
+                        raise VaultUnavailable()
                 except VaultUnavailable:
                     self.note.setText("Coffre indisponible. Décoche la mémorisation pour continuer.")
                     return

@@ -77,7 +77,8 @@ class Vault:
     def save(self, profile):
         if self.backend is None:
             raise VaultUnavailable()
-        payload = json.dumps([profile.host, profile.target, profile.password]).encode("utf-16-le")
+        # pywin32 CredWrite takes a Unicode string. CredRead returns UTF-16LE bytes.
+        payload = json.dumps([profile.host, profile.target, profile.password])
         self._call("CredWrite", {
             "TargetName": TARGET, "Type": self.backend.CRED_TYPE_GENERIC,
             "Persist": self.backend.CRED_PERSIST_LOCAL_MACHINE,
