@@ -60,6 +60,23 @@ struct Snapshot: Decodable {
     let group: String?
     let encoders: [EncoderState]?
     let simulated: Bool?
+    let layer: String?
+    let library: PoolSnapshot?
+}
+
+struct LibraryItem: Identifiable, Codable, Equatable {
+    let slot: Int
+    let number: String
+    let name: String
+    let selected: Bool
+    var id: Int { slot }
+}
+
+struct PoolSnapshot: Decodable {
+    let kind: String
+    let page, category: Int
+    let items: [LibraryItem]
+    let status: String
 }
 
 @MainActor
@@ -73,14 +90,107 @@ final class Desk: ObservableObject {
     @Published var last = ""
     @Published private(set) var encoders = EncoderState.sample("Position")
     @Published private(set) var encoderGroup = "Position"
+    @Published private(set) var layer = "Value"
+    @Published var libraryKind = "fixture"
+    @Published var libraryPage = 0
+    @Published var libraryCategory = 2
+    @Published var libraryItems = [LibraryItem]()
+    @Published var libraryStatus = ""
+    private var browsing = false
+    private var selection = Set<String>()
+    private let categories = ["All", "Dimmer", "Position", "Gobo", "Color", "Beam", "Focus", "Control", "Shapers", "Video"]
+    private var wheelKey: String { encoderGroup + "-" + layer }
+
+    func browse(_ kind: String, page: Int, category: Int) {
+        guard (0...415).contains(page), categories.indices.contains(category) else { return }
+        browsing = true
+        libraryKind = kind
+        libraryPage = page
+        libraryCategory = category
+        libraryItems = []
+        if demo {
+            let names = ["fixture": ["Spot", "Wash", "Beam", "PAR"], "group": ["Face", "Pont", "Sol", "Contre"],
+                         "preset": ["Centre", "Jardin", "Cour", "Public"], "effect": ["Cercle", "Vague", "Chase", "Pulse"]]
+            libraryStatus = "Démo"
+            for slot in 0..<24 {
+                let id = page * 24 + slot + 1
+                let name = names[kind]?[slot % 4] ?? kind
+                libraryItems.append(LibraryItem(slot: slot, number: String(id), name: "\(name) \(id)",
+                    selected: selection.contains(itemKey(id))))
+            }
+        } else {
+            libraryStatus = "Chargement…"
+            send("browse", .s(kind), .i(page), .i(category))
+        }
+    }
+
+    private func itemKey(_ id: Int) -> String {
+        libraryKind + (libraryKind == "preset" ? "\(libraryCategory)." : " ") + String(id)
+    }
+
+    func endBrowsing() {
+        browsing = false
+        libraryItems = []
+        if connected { send("browse") }
+    }
+
+    func pick(_ slot: Int) {
+        guard ready, armed, let item = libraryItems.first(where: { $0.slot == slot }) else { return }
+        if demo { pickNumber(libraryPage * 24 + slot + 1); return }
+        send("pick", .s(libraryKind), .i(libraryPage), .i(libraryCategory), .i(slot))
+        last = "Envoyé · \(libraryKind) \(item.number)"
+    }
+
+    func pickNumber(_ number: Int) {
+        guard ready, armed, (1...9999).contains(number) else { return }
+        if demo {
+            selection.formSymmetricDifference([itemKey(number)])
+            if libraryKind == "effect" { selectLayer("EffectSpeed") }
+            if libraryKind == "preset", libraryCategory > 0 { selectEncoderGroup(categories[libraryCategory]) }
+            browse(libraryKind, page: libraryPage, category: libraryCategory)
+            updateDemoWheels()
+        } else {
+            send("number", .s(libraryKind), .i(libraryPage), .i(libraryCategory), .i(number))
+        }
+        last = (demo ? "Démo · " : "Envoyé · ") + itemKey(number)
+    }
+
+    func clearSelection() {
+        guard ready, armed else { return }
+        if demo {
+            selection.removeAll()
+            browse(libraryKind, page: libraryPage, category: libraryCategory)
+            updateDemoWheels()
+        } else { send("clearSelection") }
+    }
+
+    private func updateDemoWheels() {
+        let fixtures = selection.filter { $0.hasPrefix("fixture ") }
+        if !fixtures.isEmpty, encoderGroup == "Position",
+           fixtures.allSatisfy({ (Int($0.dropFirst(8)) ?? 1) % 4 == 0 }) {
+            encoders = []
+            return
+        }
+        encoders = simulatedWheels[wheelKey] ?? EncoderState.sample(encoderGroup)
+    }
+
+    func selectLayer(_ name: String) {
+        guard armed, ready else { return }
+        turns.removeAll()
+        layer = name
+        if demo { updateDemoWheels() }
+        else { encoders = []; send("layer", .s(name)) }
+    }
     private var simulatedWheels = [String: [EncoderState]]()
     private var turns = [String: (steps: Int, fine: Bool)]()
 
     func selectEncoderGroup(_ group: String) {
+        guard demo || (armed && ready) else { return }
         turns.removeAll()
         encoderGroup = group
-        encoders = demo ? (simulatedWheels[group] ?? EncoderState.sample(group)) : []
-        if connected { send("group", .s(group)) }
+        layer = "Value"
+        if demo { updateDemoWheels() }
+        else { encoders = []; send("selectGroup", .s(group)) }
     }
 
     func turn(_ id: Int, steps: Int, fine: Bool) {
@@ -90,7 +200,7 @@ final class Desk: ObservableObject {
             let old = Double(wheel.value.dropLast()) ?? 50
             let new = min(100, max(0, old + Double(steps) * (fine ? 0.04 : 0.4)))
             encoders[index].value = String(format: "%.2f%%", new)
-            simulatedWheels[encoderGroup] = encoders
+            simulatedWheels[wheelKey] = encoders
         } else {
             let previous = turns[wheel.token]
             let delta = (previous?.fine == fine ? previous?.steps ?? 0 : 0) + steps
@@ -113,6 +223,9 @@ final class Desk: ObservableObject {
         timer?.cancel()
         timer = nil
         demo = false
+        browsing = false
+        libraryItems = []
+        layer = "Suivi MA"
         encoders = []
         strips = []
         status = message
@@ -223,8 +336,16 @@ final class Desk: ObservableObject {
                     if self.strips != state.strips { self.strips = state.strips }
                     let status = state.simulated == true ? "Test réseau" : "En ligne"
                     if self.status != status { self.status = status }
-                    if state.group == self.encoderGroup, let encoders = state.encoders, self.encoders != encoders {
-                        self.encoders = encoders
+                    if let group = state.group, group != self.encoderGroup {
+                        self.turns.removeAll()
+                        self.encoderGroup = group
+                    }
+                    if let layer = state.layer, layer != self.layer { self.layer = layer }
+                    if let encoders = state.encoders, self.encoders != encoders { self.encoders = encoders }
+                    if self.browsing, let pool = state.library, pool.kind == self.libraryKind,
+                       pool.page == self.libraryPage, pool.category == self.libraryCategory {
+                        if self.libraryItems != pool.items { self.libraryItems = pool.items }
+                        if self.libraryStatus != pool.status { self.libraryStatus = pool.status }
                     }
                     self.deadline = .now + .milliseconds(800)
                 }

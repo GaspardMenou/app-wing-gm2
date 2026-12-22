@@ -9,6 +9,7 @@ from contextlib import suppress
 from pythonosc.osc_message import OscMessage
 from pythonosc.osc_message_builder import OscMessageBuilder
 from console import Bank, GROUPS
+from surface import Surface, LAYERS
 
 PORT = 9072
 COMMAND = re.compile(r"(?:Fixture|Channel|Group|Preset|Exec|Select|GoBack|Go|Off|Clear|Thru|At|Full|Time|[0-9 .+−-]){1,120}")
@@ -41,6 +42,7 @@ class Link:
         self.encoders = []
         self.next_read = 0
         self.encoder_support = True
+        self.surface = Surface(console)
         self.armed = False
 
     async def release(self):
@@ -50,6 +52,15 @@ class Link:
 
     async def handle(self, address, args):
         if address == "/wing/ping" and not args:
+            return
+        if address == "/wing/browse":
+            previous = self.surface.view
+            self.surface.browse(args)
+            view = self.surface.view
+            if (view and view[0] == "preset" and view != previous and self.armed
+                    and asyncio.get_running_loop().time() <= self.fresh_until):
+                await self.surface.command(f"PT {view[2]}")
+                self.next_read = 0
             return
         if address == "/wing/group" and len(args) == 1 and args[0] in GROUPS:
             self.group = args[0]
@@ -80,6 +91,19 @@ class Link:
             self.armed = True
             return
         if not self.armed:
+            return
+        if address == "/wing/selectGroup" and len(args) == 1 and args[0] in GROUPS:
+            await self.surface.command(f"PT {GROUPS.index(args[0]) + 1}")
+            await self.surface.set_layer("Value")
+            self.group, self.encoders, self.next_read = args[0], [], 0
+            return
+        if address == "/wing/layer" and len(args) == 1 and args[0] in LAYERS:
+            await self.surface.set_layer(args[0])
+            self.next_read = 0
+            return
+        if address in ("/wing/pick", "/wing/number", "/wing/clearSelection"):
+            if await self.surface.choose(address, args):
+                self.encoders, self.next_read = [], 0
             return
         if address == "/wing/turn" and len(args) == 4:
             group, token, steps, fine = args
@@ -127,19 +151,22 @@ class Link:
                 now = asyncio.get_running_loop().time()
                 if group and now >= self.next_read and self.encoder_support:
                     try:
-                        wheels = await asyncio.wait_for(self.console.wheels(group), .32)
+                        active, wheels = await asyncio.wait_for(self.console.wheels(group), .26)
                     except (TimeoutError, KeyError, TypeError, AttributeError):
                         # A missing optional response must not block playback.
                         self.encoder_support = False
-                        wheels = []
+                        active, wheels = group, []
                     if group == self.group:
+                        self.group = active
                         self.encoders = wheels
                         self.next_read = now + .18
+                await self.surface.refresh()
                 if self.bank is bank:
                     self.strips = strips
                     self.fresh_until = asyncio.get_running_loop().time() + 0.8
                     state = dict(page=bank.page, first=bank.start, count=bank.count, strips=list(strips.values()))
                     state.update(group=self.group, encoders=self.encoders,
+                                 library=self.surface.snapshot(), layer=self.surface.layer,
                                  simulated=getattr(self.console, "simulated", False))
                     writer.write(frame("/wing/state", json.dumps(state, allow_nan=False)))
                     await asyncio.wait_for(writer.drain(), 1)

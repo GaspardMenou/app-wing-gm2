@@ -11,19 +11,40 @@ class Simulator:
         self.values = {}
         self.pressed = set()
         self.attributes = {}
+        self.selection = set()
+        self.layer = "Value"
+        self.group = None
+
+    def pool(self, kind, page, category):
+        labels = {"fixture": ["Spot", "Wash", "Beam", "PAR"], "group": ["Face", "Pont", "Sol", "Contre"],
+                  "preset": ["Centre", "Jardin", "Cour", "Public"], "effect": ["Cercle", "Vague", "Chase", "Pulse"]}
+        result = []
+        for i in range(24):
+            number = page * 24 + i + 1
+            name = labels[kind][i % 4]
+            command = (f"Preset {category}." if kind == "preset" else kind.title() + " ") + str(number)
+            result.append(dict(slot=i, number=str(number), name=f"{name} {number}",
+                               selected=command in self.selection,
+                               action=dict(requestType="command", command=command)))
+        return result
 
     async def wheels(self, group):
+        group = self.group or group
         names = {"Position": ["Pan", "Tilt", "Pan Fine", "Tilt Fine"],
                  "Color": ["Red", "Green", "Blue", "White"], "Dimmer": ["Dimmer"],
                  "Focus": ["Focus", "Zoom"], "Beam": ["Iris", "Frost", "Prism", "Shutter"]}
         labels = names.get(group, [f"{group} {i + 1}" for i in range(4)])
-        return [dict(id=i, name=label, token=label,
-                     value=f"{self.attributes.get(label, 50.0):.2f}%") for i, label in enumerate(labels)]
+        if self.selection and any(x.startswith("Fixture ") for x in self.selection):
+            if all(x.endswith((" 4", " 8", " 12", " 16", " 20", " 24")) for x in self.selection) and group == "Position":
+                labels = []
+        return group, [dict(id=i, name=label, token=label,
+                     value=f"{self.attributes.get((self.layer, label), 50.0):.2f}%") for i, label in enumerate(labels)]
 
     async def turn(self, token, steps, fine):
-        value = self.attributes.get(token, 50.0) + steps * (0.04 if fine else 0.4)
-        self.attributes[token] = min(100, max(0, value))
-        self.status(f"Simulation · {token} · {self.attributes[token]:.2f}%")
+        key = self.layer, token
+        value = self.attributes.get(key, 50.0) + steps * (0.04 if fine else 0.4)
+        self.attributes[key] = min(100, max(0, value))
+        self.status(f"Simulation · {token} · {self.attributes[key]:.2f}%")
 
     async def __aenter__(self):
         return self
@@ -56,4 +77,14 @@ class Simulator:
         self.status(f"Simulation · iPad → PC · fader {index + 1} à {level:.0%}")
 
     async def send(self, **fields):
-        self.status("Simulation · commande reçue, non exécutée")
+        from console import GROUPS
+        value = fields.get("command", "")
+        if value.startswith("PT ") and int(value[3:]) in range(1, 10):
+            self.group = GROUPS[int(value[3:]) - 1]
+        elif value.startswith("Layer "):
+            self.layer = value[6:]
+        elif value in ("Clear", "ClearSelection"):
+            self.selection.clear()
+        elif value.startswith(("Fixture ", "Group ", "Effect ", "Preset ")):
+            self.selection.symmetric_difference_update([value])
+        self.status(f"Simulation · {value}")

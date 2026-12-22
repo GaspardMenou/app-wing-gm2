@@ -59,7 +59,7 @@ def main(smoke=False):
     root = tk.Tk()
     if smoke:
         root.withdraw()
-    root.title("Wing   /   Relais grandMA2")
+    root.title("Wing 0.3   /   Relais grandMA2")
     root.configure(bg="#111519")
     panel = tk.Frame(root, bg="#111519", padx=28, pady=24)
     panel.pack(fill="both", expand=True)
@@ -166,7 +166,7 @@ def main(smoke=False):
                 saved = profile
         code = str(secrets.randbelow(90000000) + 10000000)
         pin.config(text="—" if test else code)
-        root.title("Wing 0.2   /   TEST SANS SHOW" if simulate else "Wing 0.2   /   Relais grandMA2")
+        root.title("Wing 0.3   /   TEST SANS SHOW" if simulate else "Wing 0.3   /   Relais grandMA2")
         busy = True
         stop.clear()
         for widget in [bind, *entries, check, demo, consent, erase]:

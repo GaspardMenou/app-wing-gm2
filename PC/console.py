@@ -19,7 +19,8 @@ def decode_encoders(packet, group):
         if group.casefold() not in names:
             continue
         result = []
-        for feature in preset.get("fea") or []:
+        features = [f for f in preset.get("fea") or [] if isinstance(f, dict)]
+        for feature in sorted(features, key=lambda f: not f.get("s")):
             for attr in (feature or {}).get("att") or []:
                 name = (attr or {}).get("n")
                 if not isinstance(name, str) or not name or any(e["token"] == name for e in result):
@@ -138,7 +139,13 @@ class Console:
 
     async def wheels(self, group):
         await self.send(requestType="presetTypes", type="full", maxRequests=1)
-        return decode_encoders(await self.response("presetTypes"), group)
+        packet = await self.response("presetTypes")
+        for preset in packet.get("pre") or []:
+            if isinstance(preset, dict) and preset.get("s"):
+                label = str(preset.get("np") or preset.get("n") or "")
+                group = next((name for name in GROUPS if name.lower() == label.lower()), label or group)
+                break
+        return group, decode_encoders(packet, group)
 
     async def turn(self, token, steps, fine):
         await self.send(requestType="encoder", name=token, value=steps,

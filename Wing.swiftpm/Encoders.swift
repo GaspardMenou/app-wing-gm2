@@ -55,10 +55,22 @@ struct CommandPanel: View {
                 }
                 .disabled(!desk.armed)
                 Spacer()
+                Menu {
+                    ForEach(["Value", "Fade", "Delay", "EffectForm", "EffectSpeed", "EffectSpeedgroup",
+                             "EffectLow", "EffectHigh", "EffectPhase", "EffectWidth", "EffectFade",
+                             "EffectDelay", "EffectAttack", "EffectDecay", "EffectID"], id: \.self) { layer in
+                        Button(layer) { desk.selectLayer(layer) }
+                    }
+                } label: {
+                    Text(desk.layer.replacingOccurrences(of: "Effect", with: "FX "))
+                        .font(.subheadline.bold()).lineLimit(1).minimumScaleFactor(0.65)
+                        .frame(minHeight: 44)
+                }
+                .disabled(!desk.armed)
                 Picker("Précision", selection: $fine) {
                     Text("×1").tag(false)
                     Text("Fin").tag(true)
-                }.pickerStyle(.segmented).frame(width: 132)
+                }.pickerStyle(.segmented).frame(width: 100)
             }
             if desk.encoders.isEmpty {
                 Text("Aucun attribut disponible")
