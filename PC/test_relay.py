@@ -376,6 +376,39 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(state["encoders"][0]["name"], "Red")
         self.assertEqual(state["layer"], "Value")
 
+    async def test_scoped_assignment_editor(self):
+        state = await self.begin()
+        self.assertEqual(state["assignVersion"], 1)
+        self.send("assign", 1, "Assign SpecialMaster 3.1 At Executor 1.2")
+        self.send("arm", 1)
+        seq = 2
+        for invalid in ("Assign SpecialMaster 3.17 At Executor 1.2", "Assign SpecialMaster 4.16 At Executor 1.2",
+                        "Assign SpecialMaster 2.0 At Executor 1.2", "Assign Executor 1.1 /SpeedMaster=17",
+                        "Assign Executor 1.1 /RateMaster=16", "Assign Executor 1.1 /PlaybackMaster=51",
+                        "Assign Group 1 At Executor 2.1", "Assign Sequence 2 At Executor 1.7",
+                        "Assign Timer 0 At Executor 1.1", "Assign Macro 1 At Executor 1.2; Off",
+                        "Assign Go Thru 2", "Assign Off ExecButton4 1.3", "Delete Executor 1.3"):
+            self.send("assign", seq, invalid)
+            seq += 1
+        async with asyncio.timeout(2):
+            while (await self.snapshot())["assignmentReceipt"] != dict(id=seq - 1, sent=False):
+                pass
+        self.assertTrue(self.events.empty())
+        for line in ("Assign Group 1 At Executor 1.2", "Assign SpecialMaster 3.15 At Executor 1.2",
+                     "Assign SpecialMaster 5.50 At Executor 1.2", "Assign SpecialMaster 1.11 At Executor 1.3",
+                     "Assign SpecialMaster 2.1 At Executor 1.3", "Assign SpecialMaster 4.15 At Executor 1.3",
+                     "Assign Timer 2 At Executor 1.3", "Assign Executor 1.1 /RateMaster=0",
+                     "Assign Executor 1.1 /SpeedMaster=16", "Assign Executor 1.1 /PlaybackMaster=50",
+                     "Assign StepOutFade Fader 1.1", "Assign FlashGo ExecButton2 1.2"):
+            self.send("assign", seq, line)
+            self.send("assign", seq, line)
+            self.assertEqual((await self.event())["command"], line)
+            seq += 1
+        async with asyncio.timeout(2):
+            while (await self.snapshot())["assignmentReceipt"] != dict(id=seq - 1, sent=True):
+                pass
+        self.assertTrue(self.events.empty())
+
     async def test_invalid_or_locked_library_action_ignored(self):
         await self.begin()
         self.send("browse", "effect", 0, 2)

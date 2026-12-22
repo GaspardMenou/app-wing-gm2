@@ -32,6 +32,19 @@ ASSIGN_FUNCTION = re.compile(
     r"Assign (?:(?:Go|GoBack|Pause|Off|On|Flash|Toggle|Temp|Load|Goto|Top|Fix|Learn|Black|ToFull|ToZero|Empty) ExecButton[123]"
     r"|(?:Master|Rate|Speed|Crossfade|CrossfadeA|CrossfadeB|StepFade|MasterFade|TempFade|Empty) Fader"
     r"|Macro [1-9][0-9]{0,4} At Executor) ([1-9][0-9]{0,2})\.([1-9][0-9]?)")
+# Explicit, bounded destinations for the iPad editor. A master on a fader and
+# the master driving an existing sequence are different operations on MA2.
+EXEC_ADDRESS = r"([1-9][0-9]{0,2})\.([1-9][0-9]?)"
+MASTER_NUMBER = r"(?:1\.(?:[1-9]|1[01])|2\.[1-6]|3\.(?:[1-9]|1[0-6])|4\.(?:[1-9]|1[0-5])|5\.(?:[1-9]|[1-4][0-9]|50))"
+ASSIGN_OBJECT = re.compile(
+    rf"Assign (?:(?:Sequence|Group|Effect|Timer) [1-9][0-9]{{0,4}}|SpecialMaster {MASTER_NUMBER}) At Executor {EXEC_ADDRESS}")
+ASSIGN_OPTION = re.compile(
+    rf"Assign Executor {EXEC_ADDRESS} /(?:SpeedMaster=(?:[0-9]|1[0-6])|RateMaster=(?:[0-9]|1[0-5])"
+    r"|PlaybackMaster=(?:[0-9]|[1-4][0-9]|50))")
+ASSIGN_EXTRA = re.compile(
+    r"Assign (?:(?:StepInFade|StepOutFade) Fader|(?:GoFastBack|GoFastForward|DoubleSpeed|DoubleRate|"
+    r"FlashOn|FlashGo|HalfSpeed|HalfRate|Kill|LoadPrev|LoadNext|Park|Rate1|Select|SelFix|Swop|SwopOn|SwopGo|Unpark)"
+    rf" ExecButton[123]) {EXEC_ADDRESS}")
 PROGRAM = re.compile(
     rf"(?:(?:Store|Update|Delete) {OBJECT} {NUMBER}|Update|Macro {NUMBER}|"
     rf'Label (?:{OBJECT}|Fixture|Channel|Macro) {NUMBER} "[\w .()+’\'-]{{1,48}}"|'
@@ -74,6 +87,7 @@ class Link:
         self.surface = Surface(console)
         self.armed = False
         self.using_keys = False
+        self.assignment_receipt = None
 
     async def cancel_line(self):
         if self.using_keys:
@@ -137,6 +151,22 @@ class Link:
             self.armed = True
             return
         if not self.armed:
+            return
+        if address == "/wing/assign":
+            if (len(args) != 2 or type(args[0]) is not int or args[0] <= 0
+                    or not isinstance(args[1], str) or len(args[1]) > 120):
+                return
+            request_id, line = args
+            if self.assignment_receipt and request_id <= self.assignment_receipt["id"]:
+                return
+            match = (ASSIGN_FUNCTION.fullmatch(line) or ASSIGN_OBJECT.fullmatch(line)
+                     or ASSIGN_OPTION.fullmatch(line) or ASSIGN_EXTRA.fullmatch(line))
+            if not match or int(match[1]) != self.bank.page + 1 or int(match[2]) - 1 not in self.strips:
+                self.assignment_receipt = dict(id=request_id, sent=False)
+                return
+            await self.cancel_line()
+            await self.surface.command(line)
+            self.assignment_receipt = dict(id=request_id, sent=True)
             return
         if address == "/wing/master":
             if len(args) == 1 and type(args[0]) is int and 0 <= args[0] <= 100:
@@ -275,6 +305,7 @@ class Link:
                         state.update(keyText=self.console.key_text, textRevision=self.console.text_revision)
                     state.update(group=self.group, encoders=self.encoders, followPresets=True,
                                  presetType=self.preset_type, directValues=True,
+                                 assignVersion=1, assignmentReceipt=self.assignment_receipt,
                                  library=self.surface.snapshot(), layer=self.surface.layer,
                                  simulated=getattr(self.console, "simulated", False))
                     writer.write(frame("/wing/state", json.dumps(state, allow_nan=False)))
