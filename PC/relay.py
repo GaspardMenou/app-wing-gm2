@@ -12,7 +12,16 @@ from console import Bank, GROUPS
 from surface import Surface, LAYERS
 
 PORT = 9072
-COMMAND = re.compile(r"(?:Fixture|Channel|Group|Preset|Exec|Select|GoBack|Go|Off|Clear|Thru|At|Full|Time|[0-9 .+−-]){1,120}")
+COMMAND = re.compile(
+    r"(?:Fixture|Channel|Group|Preset|Exec|Select|GoBack|Goto|Go|Off|Clear|Thru|At|Full|Time|"
+    r"Sequence|Cue|Page|Effect|Next|Previous|Pause|On|Top|Temp|Fix|Learn|Blind|Freeze|"
+    r"Preview|Highlight|Solo|Align|If|Up|Down|Set|View|Edit|[0-9 .+−-]){1,120}")
+# Only a single, explicitly numbered object is permitted for show edits.
+NUMBER = r"[0-9]{1,5}(?:\.[0-9]{1,5}){0,2}"
+OBJECT = r"(?:Group|Preset|Exec|Sequence|Cue|Effect|View)"
+PROGRAM = re.compile(
+    rf"(?:(?:Store|Update|Delete) {OBJECT} {NUMBER}|Update|Macro {NUMBER}|"
+    rf"(?:Assign|Copy|Move) {OBJECT} {NUMBER} At (?:{OBJECT} )?{NUMBER})")
 
 
 def frame(address, *args):
@@ -116,9 +125,10 @@ class Link:
                 await self.console.turn(token, steps, fine)
                 self.next_read = 0
             return
-        if address == "/wing/command" and len(args) == 1:
+        if address in ("/wing/command", "/wing/program") and len(args) == 1:
             line = args[0]
-            if isinstance(line, str) and len(line) <= 120 and COMMAND.fullmatch(line):
+            syntax = PROGRAM if address == "/wing/program" else COMMAND
+            if isinstance(line, str) and len(line) <= 120 and syntax.fullmatch(line):
                 await self.console.send(requestType="command", command=line.replace("−", "-"), maxRequests=0)
             return
         if len(args) < 3 or any(type(x) is not int for x in args[:2]):

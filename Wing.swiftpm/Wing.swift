@@ -14,6 +14,7 @@ private let panel = Color(white: 0.105)
 
 struct Surface: View {
     @StateObject private var desk = Desk()
+    @State private var programming = true
     @State private var setup = false
     @State private var library = false
     @Environment(\.scenePhase) private var phase
@@ -24,6 +25,11 @@ struct Surface: View {
                 ContentUnavailableView("Agrandir Wing", systemImage: "ipad.landscape",
                                        description: Text("Utilise l’iPad en paysage et en plein écran."))
                     .onAppear { desk.lock() }
+            } else if programming {
+                EncodingDesk(desk: desk, settings: { setup = true }) { count in
+                    desk.select(Bank(page: desk.bank.page, first: desk.bank.first / count * count, count: count))
+                    programming = false
+                }
             } else {
                 VStack(spacing: 12) {
                     toolbar
@@ -64,7 +70,14 @@ struct Surface: View {
 
     private var toolbar: some View {
         HStack(spacing: 16) {
-            Label("WING", systemImage: "slider.vertical.3").font(.headline).foregroundStyle(amber)
+            Button {
+                if desk.bank.count != 6 {
+                    desk.select(Bank(page: desk.bank.page, first: desk.bank.first / 6 * 6, count: 6))
+                }
+                programming = true
+            } label: {
+                Label("Encodage", systemImage: "keyboard").font(.headline)
+            }.foregroundStyle(amber)
             Picker("Surface", selection: Binding(get: { desk.bank.count }, set: { count in
                 desk.select(Bank(page: desk.bank.page, first: desk.bank.first / count * count, count: count))
             })) {

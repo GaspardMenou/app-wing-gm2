@@ -460,10 +460,10 @@ final class Desk: ObservableObject {
         }
     }
 
-    func submit() {
+    func submit(program: Bool = false) {
         let command = line.trimmingCharacters(in: .whitespaces)
         guard ready, armed, !command.isEmpty, command.count <= 120 else { return }
-        if !demo { send("command", .s(command)) }
+        if !demo { send(program ? "program" : "command", .s(command)) }
         last = (demo ? "Simulation · " : "Envoyé · ") + command
         line = ""
     }

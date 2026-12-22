@@ -10,7 +10,7 @@ Prévoir un Mac avec une version récente de Xcode compatible avec l’iPad, un 
 
 ## Vérifier la connexion
 
-Commencer en démo. Pour tester la liaison sans modifier le show, lancer **Test iPad sans show** dans WingRelay sur Windows. Connecter les deux appareils au même réseau privé, ouvrir la connexion dans Wing et autoriser l’accès au réseau local. Sélectionner le PC si nécessaire puis saisir le code à huit chiffres.
+Commencer en démo. Pour tester la liaison sans modifier le show, choisir **Simulation** puis **Démarrer la simulation** dans Wing Relay sur Windows. Connecter les deux appareils au même réseau privé, ouvrir **Réseau** dans Wing et autoriser l’accès au réseau local. Sélectionner le PC si nécessaire puis saisir le code à huit chiffres.
 
 Si Xcode signale une source introuvable, extraire à nouveau l’archive complète. Si l’app cesse de s’ouvrir après expiration de la signature de test, rebrancher l’iPad et relancer **⌘R**.
 

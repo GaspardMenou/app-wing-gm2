@@ -137,7 +137,7 @@ class Wing(QWidget):
         icon.setPixmap(self.windowIcon().pixmap(38, 38))
         self.badge = label("", 13, GRAY, 600)
         layout.addLayout(row(icon, label("Wing Relay", 23, "#ffffff", 650),
-                             label("grandMA2 onPC    /    0.3.2", 13), None, self.badge))
+                             label("grandMA2 onPC    /    0.4", 13), None, self.badge))
         body = QHBoxLayout()
         body.setSpacing(16)
         layout.addLayout(body, 1)

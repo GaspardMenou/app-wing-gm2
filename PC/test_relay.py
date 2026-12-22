@@ -126,6 +126,22 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await receive(self.reader))[0], "/wing/error")
         self.assertFalse(self.relay.active)
 
+    async def test_programming_requires_arm_and_specific_numbered_commands(self):
+        await self.begin()
+        self.send("program", "Store Cue 3")
+        self.send("arm", 1)
+        for line in ["Delete Show", "Delete Group 1 Thru 8", "Store", "Store Cue 1; Off",
+                     "Macro 1 + 3", "Assign Fixture 1 At Exec 1", "Copy Group 1 At"]:
+            self.send("program", line)
+        self.send("command", "Store Cue 2")
+        for action in ["Store Cue 4", "Store Preset 2.3", "Copy Group 3 At 5",
+                       "Assign Sequence 2 At Exec 1.4", "Update", "Delete Cue 3.2"]:
+            self.send("program", action)
+            self.assertEqual((await self.event())["command"], action)
+        for action in ["Fixture 1 Thru 7 At 30", "Previous", "GoBack Exec 1.3", "Goto Cue 3", "Highlight"]:
+            self.send("command", action)
+            self.assertEqual((await self.event())["command"], action)
+
     async def test_reconnect_after_interruption(self):
         await self.begin()
         self.send("arm", 1)
