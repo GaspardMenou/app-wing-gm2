@@ -57,9 +57,8 @@ struct Surface: View {
             LibraryView(desk: desk)
         }
         .onChange(of: phase) { _, value in
-            if value != .active {
-                if desk.connected { desk.close("Session suspendue") } else { desk.lock() }
-            }
+            if value == .active { desk.resume() }
+            else { desk.suspend() }
         }
     }
 
@@ -297,6 +296,9 @@ func relayName(_ endpoint: NWEndpoint) -> String {
 }
 
 struct ConnectionSheet: View {
+    enum Field: Hashable { case ip, code }
+    @FocusState private var field: Field?
+    @AppStorage("wing.useBackupKeyboard") private var backup = false
     @ObservedObject var desk: Desk
     @StateObject private var discovery = Discovery()
     @State private var selected: NWEndpoint?
@@ -321,7 +323,7 @@ struct ConnectionSheet: View {
     }
 
     private var current: Binding<String> { editingIP ? $ip : $code }
-    private var canConnect: Bool { target != nil && code.count == 8 }
+    private var canConnect: Bool { target != nil && code.count == 8 && code.utf8.allSatisfy { (48...57).contains($0) } }
 
     var body: some View {
         NavigationStack {
@@ -329,58 +331,56 @@ struct ConnectionSheet: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
                         relayPicker
-                        entry(isIP: false)
+                        if backup { entry(isIP: false) } else { nativeCode }
+                        Button {
+                            field = nil
+                            backup.toggle()
+                        } label: {
+                            Label(backup ? "Clavier de l’iPad" : "Utiliser le pavé de secours",
+                                  systemImage: backup ? "keyboard" : "square.grid.3x3")
+                        }
+                        .font(.subheadline)
+                        .frame(minHeight: 40)
                         Text(desk.status).font(.subheadline).foregroundStyle(mint)
-                        if desk.connected {
+                        if desk.canDisconnect {
                             Button("Déconnecter", role: .destructive) { desk.close(); dismiss() }
                                 .buttonStyle(.bordered)
                         }
+                        Text("En cas de coupure, Wing se reconnecte en lecture seule tant que le relais et l’app restent ouverts.")
+                            .font(.footnote).foregroundStyle(.secondary)
                         Text("Utilise un réseau de régie privé. Les échanges OSC ne sont pas chiffrés.")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                 }
-                VStack(spacing: 8) {
-                    keypad
-                    HStack {
-                        PasteButton(payloadType: String.self) { values in
-                            if let text = values.first { paste(text) }
-                        }
-                        Spacer()
-                        Button("Effacer") { current.wrappedValue = ""; pasteError = false }
-                            .disabled(current.wrappedValue.isEmpty)
-                    }.frame(minHeight: 44)
+                if backup {
+                    fallbackPanel
                 }
-                .frame(maxWidth: .infinity, maxHeight: 390)
             }
             .padding(.horizontal, 18)
             .padding(.vertical, 10)
             .safeAreaInset(edge: .bottom) {
-                Button {
-                    guard canConnect, let target else { return }
-                    desk.connect(endpoint: target, code: code)
-                    dismiss()
-                } label: {
-                    Label("Se connecter en lecture seule", systemImage: "lock")
-                        .frame(maxWidth: .infinity, minHeight: 36)
-                }
-                .buttonStyle(.borderedProminent).foregroundStyle(Color.black)
-                .disabled(!canConnect)
-                .padding(.horizontal, 18).padding(.bottom, 10)
+                connectButton
             }
             .navigationTitle("Connexion")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Fermer") { dismiss() } }
                 ToolbarItem(placement: .primaryAction) { Button("Démo") { desk.simulate(); dismiss() } }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Terminé") { field = nil }
+                }
             }
             .onAppear { discovery.start() }
             .onDisappear { discovery.stop() }
             .onChange(of: manual) { _, value in
                 editingIP = value
+                field = nil
+                code = ""
+                revealed = false
                 pasteError = false
             }
             .onChange(of: target) { _, next in
-                // Bonjour can temporarily withdraw the same service during a refresh.
                 guard let next else { return }
                 if let previousTarget, previousTarget != next { code = ""; revealed = false }
                 previousTarget = next
@@ -389,13 +389,91 @@ struct ConnectionSheet: View {
         .tint(amber)
     }
 
+    private var nativeCode: some View {
+        let digits = Binding<String>(
+            get: { code },
+            set: { value in
+                let clean = value.filter { !$0.isWhitespace }
+                guard clean.count <= 8 && clean.utf8.allSatisfy({ (48...57).contains($0) }) else { return }
+                code = clean
+            }
+        )
+        return VStack(alignment: .leading, spacing: 6) {
+            Text("Code de jumelage · \(code.count)/8").font(.caption.bold())
+            HStack {
+                Group {
+                    if revealed { TextField("8 chiffres", text: digits) }
+                    else { SecureField("8 chiffres", text: digits) }
+                }
+                .keyboardType(.numberPad)
+                .focused($field, equals: .code)
+                .font(.title2.monospacedDigit())
+                .textFieldStyle(.roundedBorder)
+                .accessibilityLabel("Code de jumelage du PC")
+                Button {
+                    revealed.toggle()
+                    field = .code
+                } label: {
+                    Image(systemName: revealed ? "eye.slash" : "eye").frame(width: 44, height: 44)
+                }
+                .accessibilityLabel(revealed ? "Masquer le code" : "Afficher le code")
+            }
+        }
+    }
+
+    private var nativeAddress: some View {
+        TextField("Adresse IPv4 du PC", text: $ip)
+            .keyboardType(.numbersAndPunctuation)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .focused($field, equals: .ip)
+            .textFieldStyle(.roundedBorder)
+            .font(.title3.monospacedDigit())
+            .submitLabel(.next)
+            .onSubmit { field = .code }
+            .onChange(of: ip) { _, next in
+                let clean = next.trimmingCharacters(in: .whitespacesAndNewlines)
+                    .replacingOccurrences(of: ",", with: ".")
+                if clean != next { ip = clean }
+            }
+    }
+
+    private var fallbackPanel: some View {
+        VStack(spacing: 8) {
+            keypad
+            HStack {
+                PasteButton(payloadType: String.self) { values in
+                    if let text = values.first { paste(text) }
+                }
+                Spacer()
+                Button("Effacer") { current.wrappedValue = ""; pasteError = false }
+                    .disabled(current.wrappedValue.isEmpty)
+            }.frame(minHeight: 44)
+        }
+        .frame(maxWidth: .infinity, maxHeight: 390)
+    }
+
+    private var connectButton: some View {
+        Button {
+            guard canConnect, let target else { return }
+            desk.connect(endpoint: target, code: code)
+            dismiss()
+        } label: {
+            Label("Se connecter en lecture seule", systemImage: "lock")
+                .frame(maxWidth: .infinity, minHeight: 36)
+        }
+        .buttonStyle(.borderedProminent).foregroundStyle(Color.black)
+        .disabled(!canConnect)
+        .padding(.horizontal, 18).padding(.bottom, 10)
+    }
+
     @ViewBuilder private var relayPicker: some View {
         Picker("Relais Windows", selection: $manual) {
             Text("Bonjour").tag(false)
             Text("Adresse IP").tag(true)
         }.pickerStyle(.segmented)
         if manual {
-            entry(isIP: true)
+            if backup { entry(isIP: true) } else { nativeAddress }
             if !ip.isEmpty && target == nil {
                 Text("Adresse IPv4 incomplète ou incorrecte.").font(.caption).foregroundStyle(amber)
             }
