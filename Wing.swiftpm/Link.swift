@@ -84,6 +84,7 @@ final class Desk: ObservableObject {
     @Published private(set) var bank = Bank()
     @Published private(set) var strips = (0..<6).map(Strip.demo)
     @Published private(set) var status = "Démo"
+    @Published private(set) var canDisconnect = false
     @Published private(set) var demo = true
     @Published private(set) var armed = true
     @Published var line = ""
@@ -209,6 +210,11 @@ final class Desk: ObservableObject {
     }
     private var socket: NWConnection?
     private var timer: Task<Void, Never>?
+    // Kept only in memory. An unauthenticated attempt must never be retried.
+    private var target: (endpoint: NWEndpoint, code: String)?
+    private var validated = false
+    private var suspended = false
+    private var retrySeconds = 1
     private var deadline = ContinuousClock.now
     private var held = Set<Int>()
     private var pending = [Int: Double]()
@@ -217,20 +223,56 @@ final class Desk: ObservableObject {
     var ready: Bool { demo || (connected && !strips.isEmpty && ContinuousClock.now < deadline) }
 
     func close(_ message: String = "Déconnecté") {
+        target = nil
+        canDisconnect = false
+        validated = false
+        suspended = false
+        retrySeconds = 1
+        browsing = false
+        stopTransport(message)
+    }
+
+    private func stopTransport(_ message: String) {
         lock()
         socket?.cancel()
         socket = nil
         timer?.cancel()
         timer = nil
         demo = false
-        browsing = false
         libraryItems = []
+        libraryStatus = browsing ? "En attente du relais…" : ""
         layer = "Suivi MA"
         encoders = []
         strips = []
         status = message
         line = ""
         last = ""
+    }
+
+    func suspend() {
+        guard !suspended else { return }
+        guard canDisconnect else { lock(); return }
+        guard validated else { close("Session suspendue"); return }
+        suspended = true
+        stopTransport("Session suspendue")
+    }
+
+    func resume() {
+        guard suspended else { return }
+        suspended = false
+        openTransport()
+    }
+
+    private func interrupted(_ message: String) {
+        guard validated else { close(message); return }
+        let delay = retrySeconds
+        retrySeconds = min(delay * 2, 8)
+        stopTransport("Reconnexion dans \(delay) s…")
+        timer = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            guard !Task.isCancelled else { return }
+            self?.openTransport()
+        }
     }
 
     func simulate() {
@@ -268,15 +310,29 @@ final class Desk: ObservableObject {
             status = "IP ou code invalide"
             return
         }
+        target = (endpoint, code)
+        canDisconnect = true
+        openTransport()
+    }
+
+    private func openTransport() {
+        guard let target, !suspended, socket == nil else { return }
+        var endpoint = target.endpoint
+        // A Bonjour interface returned by discovery may no longer exist after sleep.
+        if validated, case .service(let name, let type, let domain, _) = endpoint {
+            endpoint = .service(name: name, type: type, domain: domain, interface: nil)
+        }
+        status = validated ? "Reconnexion…" : "Connexion…"
         let tcp = NWProtocolTCP.Options()
         tcp.noDelay = true
         let link = NWConnection(to: endpoint, using: NWParameters(tls: nil, tcp: tcp))
         socket = link
         deadline = .now + .seconds(8)
         link.start(queue: .main)
-        send("hello", .s(code))
+        send("hello", .s(target.code))
         subscribe()
         send("group", .s(encoderGroup))
+        if browsing { send("browse", .s(libraryKind), .i(libraryPage), .i(libraryCategory)) }
         receive(link, size: nil)
         timer = Task { [weak self] in
             var tick = 0
@@ -284,7 +340,7 @@ final class Desk: ObservableObject {
                 do { try await Task.sleep(for: .milliseconds(32)) } catch { return }
                 guard let self, self.socket === link else { return }
                 if ContinuousClock.now >= self.deadline {
-                    self.close("Retour perdu")
+                    self.interrupted("Retour perdu")
                     return
                 }
                 tick += 1
@@ -312,7 +368,7 @@ final class Desk: ObservableObject {
             Task { @MainActor in
                 guard let self, self.socket === link else { return }
                 guard error == nil, let data, data.count == n else {
-                    self.close("Relais indisponible")
+                    self.interrupted("Relais indisponible")
                     return
                 }
                 if size == nil {
@@ -325,7 +381,12 @@ final class Desk: ObservableObject {
                     return
                 }
                 if let failure = OSC.string(data, path: "error") {
-                    self.close(String(decoding: failure, as: UTF8.self))
+                    let reason = String(decoding: failure, as: UTF8.self)
+                    if reason == "Relais occupé" || reason == "Connexion interrompue · vérifier IP et Web Remote" {
+                        self.interrupted(reason)
+                    } else {
+                        self.close(reason)
+                    }
                     return
                 }
                 if let body = OSC.string(data, path: "state"),
@@ -333,6 +394,8 @@ final class Desk: ObservableObject {
                    self.bank == Bank(page: state.page, first: state.first, count: state.count),
                    !state.strips.isEmpty,
                    state.strips.allSatisfy({ self.bank.indices.contains($0.id) && $0.keys.count == 3 }) {
+                    self.validated = true
+                    self.retrySeconds = 1
                     if self.strips != state.strips { self.strips = state.strips }
                     let status = state.simulated == true ? "Test réseau" : "En ligne"
                     if self.status != status { self.status = status }
