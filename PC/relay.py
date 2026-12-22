@@ -1,0 +1,174 @@
+import asyncio
+import hmac
+import json
+import math
+import re
+import struct
+from contextlib import suppress
+
+from pythonosc.osc_message import OscMessage
+from pythonosc.osc_message_builder import OscMessageBuilder
+from console import Bank
+
+PORT = 9072
+COMMAND = re.compile(r"(?:Fixture|Channel|Group|Preset|Exec|Select|GoBack|Go|Off|Clear|Thru|At|Full|Time|[0-9 .+−-]){1,120}")
+
+
+def frame(address, *args):
+    message = OscMessageBuilder(address=address)
+    for arg in args:
+        message.add_arg(arg)
+    data = message.build().dgram
+    return struct.pack(">I", len(data)) + data
+
+
+async def receive(reader):
+    size, = struct.unpack(">I", await reader.readexactly(4))
+    if not 4 <= size <= 65536 or size % 4:
+        raise ValueError("Trame OSC invalide")
+    msg = OscMessage(await reader.readexactly(size))
+    return msg.address, msg.params
+
+
+class Link:
+    def __init__(self, console):
+        self.console = console
+        self.bank = None
+        self.strips = {}
+        self.held = set()
+        self.fresh_until = 0
+        self.armed = False
+
+    async def release(self):
+        for key in list(self.held):
+            await self.console.key(*key, False)
+            self.held.remove(key)
+
+    async def handle(self, address, args):
+        if address == "/wing/ping" and not args:
+            return
+        if address == "/wing/arm" and args == [0]:
+            self.armed = False
+            await self.release()
+            return
+        if (address == "/wing/key" and len(args) == 4 and all(type(x) is int for x in args)
+                and args[3] == 0 and tuple(args[:3]) in self.held):
+            key = tuple(args[:3])
+            await self.console.key(*key, False)
+            self.held.remove(key)
+            return
+        if address == "/wing/bank" and len(args) == 3 and all(type(x) is int for x in args):
+            bank = Bank(*args)
+            if bank.valid():
+                self.armed = False
+                await self.release()
+                self.bank = bank
+                self.strips = {}
+                return
+        if not self.bank or asyncio.get_running_loop().time() > self.fresh_until or not self.strips:
+            return
+        if address == "/wing/arm" and args == [1]:
+            self.armed = True
+            return
+        if not self.armed:
+            return
+        if address == "/wing/command" and len(args) == 1:
+            line = args[0]
+            if isinstance(line, str) and len(line) <= 120 and COMMAND.fullmatch(line):
+                await self.console.send(requestType="command", command=line.replace("−", "-"), maxRequests=0)
+            return
+        if len(args) < 3 or any(type(x) is not int for x in args[:2]):
+            return
+        page, index = args[:2]
+        strip = self.strips.get(index)
+        if page != self.bank.page or not strip:
+            return
+        if address == "/wing/fader" and len(args) == 3 and strip["level"] is not None:
+            v = args[2]
+            if type(v) is float and math.isfinite(v) and 0 <= v <= 1:
+                value = strip["low"] + v * (strip["high"] - strip["low"])
+                await self.console.control(page, index, type=1, faderValue=value)
+        if address == "/wing/key" and len(args) == 4 and all(type(x) is int for x in args[2:]):
+            button, down = args[2:]
+            key = page, index, button
+            if button not in range(3) or down not in (0, 1) or bool(down) == (key in self.held):
+                return
+            if down:
+                if not strip["keys"][button]["title"]:
+                    return
+                self.held.add(key)
+            await self.console.key(*key, bool(down))
+            if not down:
+                self.held.remove(key)
+
+    async def feedback(self, writer):
+        while True:
+            bank = self.bank
+            if bank:
+                strips = await self.console.read(bank)
+                if self.bank is bank:
+                    self.strips = strips
+                    self.fresh_until = asyncio.get_running_loop().time() + 0.8
+                    state = dict(page=bank.page, first=bank.start, count=bank.count, strips=list(strips.values()))
+                    writer.write(frame("/wing/state", json.dumps(state, allow_nan=False)))
+                    await asyncio.wait_for(writer.drain(), 1)
+            await asyncio.sleep(0.06)
+
+    async def run(self, reader, writer):
+        async def commands():
+            while True:
+                await self.handle(*await asyncio.wait_for(receive(reader), 2))
+        tasks = [asyncio.create_task(commands()), asyncio.create_task(self.feedback(writer))]
+        try:
+            done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            for task in done:
+                task.result()
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            await self.release()
+
+
+class Relay:
+    def __init__(self, code, factory, status):
+        self.code, self.factory, self.status = code, factory, status
+        self.active = False
+        self.clients = set()
+
+    async def client(self, reader, writer):
+        task = asyncio.current_task()
+        self.clients.add(task)
+        accepted = False
+        try:
+            address, args = await asyncio.wait_for(receive(reader), 4)
+            if (address != "/wing/hello" or len(args) != 1 or not isinstance(args[0], str)
+                    or not hmac.compare_digest(args[0].encode(), self.code.encode()) or self.active):
+                writer.write(frame("/wing/error", "Code incorrect ou relais occupé"))
+                await writer.drain()
+                return
+            self.active = accepted = True
+            self.status("iPad connecté · ouverture de Web Remote…")
+            async with self.factory() as console:
+                self.status("iPad et onPC connectés")
+                await Link(console).run(reader, writer)
+        except (asyncio.IncompleteReadError, ConnectionResetError):
+            if accepted:
+                self.status("iPad déconnecté · en attente")
+        except Exception as error:
+            if accepted:
+                message = str(error) if type(error) is ValueError else "Connexion interrompue · vérifier IP et Web Remote"
+                self.status(message)
+                with suppress(Exception):
+                    writer.write(frame("/wing/error", message))
+                    await writer.drain()
+        finally:
+            if accepted:
+                self.active = False
+            writer.close()
+            self.clients.discard(task)
+
+    async def stop(self):
+        for task in list(self.clients):
+            task.cancel()
+        await asyncio.gather(*self.clients, return_exceptions=True)

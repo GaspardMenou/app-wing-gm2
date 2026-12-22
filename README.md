@@ -1,0 +1,39 @@
+# Wing pour grandMA2 onPC
+
+Prototype du 22 décembre 2026. La tablette remplace une surface de commande à l’écran. Elle ne débloque aucun paramètre DMX et ne remplace pas le matériel MA pour les sorties. Les Wings USB restent reliées au PC.
+
+## Premier essai
+
+1. Sur iPad, décompresser `Wing-iPad.zip` dans Fichiers et ouvrir le dossier `Wing.swiftpm` dans Swift Playgrounds ou sur Mac avec Xcode. Lancer en paysage, en plein écran, sur iPadOS 17 ou ultérieur. Il s’agit du projet source, sans signature ni IPA.
+2. En démo, passer de Command Wing à Fader Wing. Les six ou quinze faders se déplacent par glissement relatif. Le pavé compose une ligne locale. « Please » la valide, « Reset » efface la saisie. En démo, la commande reste affichée sans être exécutée.
+3. Sur un show de test hors exploitation, ouvrir grandMA2 onPC. Dans Setup → Console → Global Settings → Remotes, choisir Login Enabled. Utiliser un utilisateur de show dédié autorisé pour Web Remote. Vérifier son accès dans un navigateur sur le PC.
+4. Lancer `WingRelay.exe` sur Windows. Choisir l’adresse IPv4 de la carte reliée à l’iPad. Laisser 127.0.0.1 pour onPC sur le même PC. Entrer les identifiants du show sur le PC et cliquer sur « Tester la lecture ». Les six premières positions de la page 1 doivent apparaître. Un tiret indique un niveau indisponible.
+5. Démarrer le relais. Dans Wing, toucher le bouton réseau « Démo », entrer l’IP du relais et le code affiché puis autoriser le réseau local. Le port TCP 9072 doit être accessible depuis l’iPad. Un seul client à la fois. Ne pas exposer ce port à Internet. OSC et Web Remote circulent sans chiffrement, sur un réseau de régie privé et isolé.
+6. Rester en lecture seule. Choisir la même page et les mêmes exécuteurs que la Wing. Faire bouger un fader physique et vérifier le sens et la valeur sur l’iPad. La page est choisie sur la tablette indépendamment de la page physique. L’iPad suit la valeur remontée par onPC, pas la position mécanique si elle est découplée.
+7. Sur un exécuteur de test sans sortie de scène, activer les commandes. Vérifier un seul fader puis un bouton à maintien. Les étiquettes des trois boutons dépendent du show. Après un changement de banque, réactiver les commandes. Une commande envoyée ne garantit pas son exécution. Les confirmations MA et les encodeurs ne sont pas pris en charge.
+8. Arrêter le relais et remettre Remotes dans son état initial. Une rupture réseau déclenche une tentative de relâchement des boutons maintenus si onPC reste accessible. En cas de coupure du PC ou d’onPC, contrôler manuellement leur état.
+
+## Architecture et choix
+
+- iPad ↔ PC via OSC 1.0 sur TCP, préfixe de taille sur 4 octets en ordre réseau. Les adresses /wing/hello, /wing/bank, /wing/arm, /wing/fader, /wing/key, /wing/command et /wing/ping desservent le relais. /wing/state et /wing/error renvoient une chaîne OSC. L’état est un instantané JSON. Pages et exécuteurs sont indexés à partir de zéro sur le fil. L’interface commence à 1.
+- PC ↔ onPC via WebSocket local. L’adaptateur reprend le format observé dans le client Web Remote de la 3.9.63.6. Il demande les playbacks toutes les 60 ms après réception de la réponse précédente. Le débit réel reste à mesurer. La tablette interrompt la session après 800 ms sans retour en fonctionnement normal. Aucun réenvoi automatique de commande après reconnexion.
+- Le Web Remote est documenté, son format WebSocket interne peut évoluer. Une connexion directe iPad → Web Remote serait possible à étudier, mais le relais isole ce format et conserve le compte MA côté PC. Le MSC sur Ethernet renvoie seulement certaines positions. Telnet sert aux commandes sans offrir directement un miroir complet des playbacks. Un plugin Lua impliquerait du code dans chaque show. Le relais actuel ne nécessite aucun plugin de show.
+
+## Vérification au 22 décembre 2026
+
+Windows, onPC 3.9.63.6. Le serveur local a répondu à l’ouverture de session, puis refusé le compte de la configuration par défaut GM2 MCP. Remotes a été remis sur Login Disabled et la session −1 vérifiée. Aucune commande de jeu envoyée au show. Les retours réels, la commande matérielle et la compilation sur appareil Apple restent à valider. Les tests réseau utilisent un serveur MA simulé et un client OSC Python. Ils ne valident pas le code Swift.
+
+## Développement sous Windows
+
+Avec Python 3.13 et uv, depuis la racine du projet, exécuter au choix les commandes suivantes.
+
+```powershell
+uv run --no-project --with-requirements PC/requirements.txt python PC/wing.py
+uv run --no-project --with-requirements PC/requirements.txt python -m unittest discover -s PC -v
+uv run --no-project --with-requirements PC/requirements.txt --with pyinstaller pyinstaller --onefile --windowed --name WingRelay --distpath Livrables --workpath .build PC/wing.py
+python -m zipfile -c Livrables/Wing-iPad.zip Wing.swiftpm
+```
+
+## Références consultées le 22 décembre 2026
+
+[Présentation FaderBay](https://faderbay.com/) · [Télécommandes MA2 3.9](https://help.malighting.com/grandMA2/en/help/key_remote_control.html) · [Web Remote](https://help.malighting.com/grandMA2/en/help/key_remote_control_web_remote.html) · [MSC](https://help.malighting.com/grandMA2/en/help/key_remote_control_msc.html) · [OSC dans MA3](https://help.malighting.com/grandMA3/2.4/HTML/remote_inputs_osc.html).

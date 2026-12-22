@@ -1,0 +1,113 @@
+"""Adapter for the Web Remote delivered with grandMA2 onPC 3.9.63."""
+import asyncio
+import hashlib
+import json
+from contextlib import suppress
+from dataclasses import dataclass
+
+from websockets.asyncio.client import connect
+
+
+@dataclass(frozen=True)
+class Bank:
+    page: int
+    start: int
+    count: int
+
+    def valid(self):
+        return (0 <= self.page < 999 and self.count in (6, 15)
+                and 0 <= self.start <= 90 - self.count)
+
+    def decode(self, packet):
+        if packet.get("pageIndex", self.page) != self.page:
+            raise ValueError("Page inattendue")
+        strips = {}
+        for group in packet.get("itemGroups", []):
+            if group.get("itemsType") != 2:
+                continue
+            for row in group.get("items", []):
+                for item in row if isinstance(row, list) else [row]:
+                    if not item or "iExec" not in item:
+                        continue
+                    for offset, block in enumerate(item.get("executorBlocks") or []):
+                        index = item["iExec"] + offset
+                        if not block or not self.start <= index < self.start + self.count:
+                            continue
+                        fader = block.get("fader") or {}
+                        low, high = float(fader.get("min", 0)), float(fader.get("max", 1))
+                        value = fader.get("v")
+                        level = None
+                        if value is not None and high > low:
+                            level = min(1, max(0, (float(value) - low) / (high - low)))
+                        keys = []
+                        for number in range(1, 4):
+                            key = block.get(f"button{number}") or {}
+                            keys.append(dict(title=str(key.get("t") or ""), active=bool(key.get("s"))))
+                        strips[index] = dict(id=index, name=str((item.get("tt") or {}).get("t") or ""),
+                                             running=bool(item.get("isRun")), level=level,
+                                             low=low, high=high, keys=keys)
+        if not strips:
+            raise ValueError("Aucun exécuteur lisible sur cette page")
+        return strips
+
+
+class Console:
+    def __init__(self, host, user, password):
+        self.url = f"ws://{host}/?ma=1"
+        self.user = user
+        # Required by the MA2 login format. Never logged or sent to the iPad.
+        self.digest = hashlib.md5(password.encode(), usedforsecurity=False).hexdigest()
+        self.session = 0
+
+    async def send(self, **fields):
+        # MA2 3.9.63 ignores requestType with spaced JSON separators.
+        await self.ws.send(json.dumps(dict(**fields, session=self.session), separators=(",", ":"), allow_nan=False))
+
+    async def response(self, kind):
+        async with asyncio.timeout(2):
+            while True:
+                data = json.loads(await self.ws.recv())
+                if data.get("session") == -1:
+                    raise ValueError("Web Remote désactivé · Remotes → Login Enabled")
+                if data.get("accessDenied") or "connections_limit_reached" in data:
+                    raise ValueError("Accès Web Remote refusé")
+                if kind is None and data.get("session", 0) > 0:
+                    return data
+                if data.get("session", self.session) != self.session or data.get("forceLogin") and kind:
+                    raise ValueError("Session MA interrompue")
+                if kind and data.get("responseType") == kind:
+                    return data
+
+    async def __aenter__(self):
+        self.ws = await connect(self.url, open_timeout=4, close_timeout=1, proxy=None)
+        try:
+            await asyncio.wait_for(self.ws.recv(), 3)  # server ready
+            await self.send()
+            self.session = (await self.response(None))["session"]
+            await self.send(requestType="login", username=self.user, password=self.digest, maxRequests=10)
+            if not (await self.response("login")).get("result"):
+                raise ValueError("Identifiants MA refusés")
+            return self
+        except BaseException:
+            await self.__aexit__()
+            raise
+
+    async def __aexit__(self, *_):
+        if self.session > 0:
+            with suppress(Exception):
+                await self.send(requestType="close", maxRequests=0)
+        await self.ws.close()
+
+    async def read(self, bank):
+        await self.send(requestType="playbacks", startIndex=[bank.start], itemsCount=[bank.count],
+                        pageIndex=bank.page, itemsType=[2], view=2, execButtonViewMode=2,
+                        buttonsViewMode=0, maxRequests=1)
+        return bank.decode(await self.response("playbacks"))
+
+    async def control(self, page, index, **fields):
+        await self.send(requestType="playbacks_userInput", pageIndex=page, execIndex=index,
+                        maxRequests=0, **fields)
+
+    async def key(self, page, index, button, down):
+        await self.control(page, index, type=0, buttonId=button, pressed=down,
+                           released=not down, cmdline="")
