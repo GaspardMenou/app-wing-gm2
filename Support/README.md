@@ -18,7 +18,7 @@ Avec le SDK iOS déjà configuré selon le [guide Linux et Windows de xtool 1.26
 bash Support/wing.sh check && bash Support/wing.sh build
 ```
 
-La commande de compilation appelle `xtool dev build --configuration release --ipa`. Elle produit une archive **non signée** dans `xtool/`. La signature et l’installation sur appareil sont des étapes distinctes. Ne placer aucune clé ni aucun identifiant de connexion dans ce dépôt.
+La commande de compilation appelle `xtool dev build --configuration release`, puis `python3 Support/pack.py`. Elle produit une archive **non signée** dans `xtool/Wing.ipa` et garde le paquet `xtool/Wing.app`. Cette méthode évite le déplacement entre le lecteur Windows et le cache Linux qui peut échouer avec `--ipa` sous WSL 1. La signature et l’installation sur appareil sont des étapes distinctes. Ne placer aucune clé ni aucun identifiant de connexion dans ce dépôt.
 
 ## Fonctionnement
 
