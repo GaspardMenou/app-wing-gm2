@@ -28,7 +28,7 @@ Le fader 1 « Auto PC » oscille et les autres faders renvoient les gestes vers 
 
 ## Premier essai
 
-1. Sur iPad, décompresser `Wing-iPad.zip` dans Fichiers et ouvrir le dossier `Wing.swiftpm` dans Swift Playgrounds ou sur Mac avec Xcode. Lancer en paysage, en plein écran, sur iPadOS 17 ou ultérieur. Il s’agit du projet source, sans signature ni IPA.
+1. Sur iPad, décompresser `Wing-iPad.zip` dans Fichiers et ouvrir `Wing-031.swiftpm` dans Swift Playground. Lancer en paysage, en plein écran, sur iPadOS 17 ou ultérieur. Si le projet ne démarre pas, essayer `Wing-Compact.zip` puis `Wing-031-Compact.swiftpm`. Conserver l’ancienne version séparément.
 2. En démo, passer de Command Wing à Fader Wing. Les six ou quinze faders se déplacent par glissement relatif. Le pavé compose une ligne locale. « Please » la valide, « Reset » efface la saisie. En démo, la commande reste affichée sans être exécutée.
 3. Sur un show de test hors exploitation, ouvrir grandMA2 onPC. Dans Setup → Console → Global Settings → Remotes, choisir Login Enabled. Utiliser un utilisateur de show dédié autorisé pour Web Remote. Vérifier son accès dans un navigateur sur le PC.
 4. Lancer `WingRelay.exe` sur Windows. Choisir l’adresse IPv4 de la carte reliée à l’iPad. Laisser 127.0.0.1 pour onPC sur le même PC. Entrer les identifiants du show sur le PC et cliquer sur « Tester la lecture ». Les six premières positions de la page 1 doivent apparaître. Un tiret indique un niveau indisponible.
@@ -59,7 +59,7 @@ Avec Python 3.13 et uv, depuis la racine du projet, exécuter au choix les comma
 uv run --no-project --with-requirements PC/requirements.txt python PC/wing.py
 uv run --no-project --with-requirements PC/requirements.txt python -m unittest discover -s PC -v
 uv run --no-project --with-requirements PC/requirements.txt --with pyinstaller pyinstaller --icon PC/Wing.ico --collect-all zeroconf --onefile --windowed --name WingRelay --distpath Livrables --workpath .build PC/wing.py
-python -m zipfile -c Livrables/Wing-iPad.zip Wing.swiftpm
+python Support/playgrounds.py
 ```
 
 ## Références consultées le 22 décembre 2026

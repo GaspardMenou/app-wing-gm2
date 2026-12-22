@@ -266,7 +266,7 @@ final class Discovery: ObservableObject {
         search.browseResultsChangedHandler = { [weak self, weak search] results, _ in
             Task { @MainActor in
                 guard let self, let search, self.browser === search else { return }
-                self.services = results.map(\.endpoint).sorted { $0.relayName < $1.relayName }
+                self.services = results.map(\.endpoint).sorted { relayName($0) < relayName($1) }
                 self.hint = "Aucun relais trouvé. Vérifie le Wi-Fi et WingRelay."
             }
         }
@@ -291,11 +291,9 @@ final class Discovery: ObservableObject {
     }
 }
 
-extension NWEndpoint {
-    var relayName: String {
-        if case .service(let name, _, _, _) = self { return name }
-        return String(describing: self)
-    }
+func relayName(_ endpoint: NWEndpoint) -> String {
+    if case .service(let name, _, _, _) = endpoint { return name }
+    return String(describing: endpoint)
 }
 
 struct ConnectionSheet: View {
@@ -410,7 +408,7 @@ struct ConnectionSheet: View {
                     selected = endpoint
                 } label: {
                     HStack {
-                        Label(endpoint.relayName, systemImage: "desktopcomputer").lineLimit(2)
+                        Label(relayName(endpoint), systemImage: "desktopcomputer").lineLimit(2)
                         Spacer()
                         if target == endpoint { Image(systemName: "checkmark.circle.fill") }
                     }

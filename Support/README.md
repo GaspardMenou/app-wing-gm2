@@ -1,5 +1,11 @@
 # Compiler Wing avec xtool sous Windows
 
+## Projets pour Swift Playground
+
+Depuis la racine du dépôt, `python Support/playgrounds.py` produit deux ZIP locaux dans Livrables. Ouvrir en premier Wing-iPad.zip. Son lanceur SwiftUI se limite à une fenêtre et la surface est compilée dans un module local WingKit. La variante Wing-Compact.zip regroupe les sources dans un seul fichier. Aucun téléchargement de dépendance Swift n’est nécessaire. Les deux variantes répondent à une erreur ThunkCompileFailure observée dans Swift Playground 4.7 avec la version 0.3. Leur lancement dans Playground reste à confirmer.
+
+## Compilation native
+
 Lancer les commandes depuis la racine du dépôt dans Ubuntu sous WSL. Depuis PowerShell, dans le dossier du dépôt sur ce PC, ouvrir le shell avec `wsl -d Wing-Ubuntu -u wing`.
 
 ## Vérifier les sources sans iPad
