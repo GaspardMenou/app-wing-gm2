@@ -123,7 +123,8 @@ class Bank:
 
 
 class Console:
-    def __init__(self, host, user, password):
+    def __init__(self, host, user, password, mouse_enabled=None):
+        self.mouse_enabled = mouse_enabled
         self.url = f"ws://{host}/?ma=1"
         self.user = user
         # Required by the MA2 login format. Never logged or sent to the iPad.

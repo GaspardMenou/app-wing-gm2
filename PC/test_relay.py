@@ -1,6 +1,7 @@
 import asyncio
 import json
 import unittest
+from unittest.mock import patch
 
 from websockets.asyncio.server import serve
 
@@ -92,6 +93,46 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         self.send("hello", "12345678")
         self.send("bank", 0, 0, 6)
         return await self.snapshot()
+
+    async def test_mouse_shortcut_requires_arm_ticket_and_opt_in_no_web_remote_echo(self):
+        enabled = True
+        console = self.relay.factory()
+        console.mouse_enabled = lambda: enabled
+        self.relay.factory = lambda: console
+
+        async def receipt(i, result):
+            for _ in range(10):
+                state = await self.snapshot()
+                if state["mouseReceipt"] == dict(id=i, result=result):
+                    return state
+            self.fail(f"Missing mouse receipt {i} {result}")
+
+        with patch("onpc_keys.shortcut", return_value="sent") as shortcut:
+            state = await self.begin()
+            ticket = state["mouseTicket"]
+            self.send("mouse", 1, ticket, "Store")  # read-only
+            self.send("arm", 1, 0)
+            self.send("mouse", 2, ticket, "Assign")
+            self.send("mouse", 3, ticket, "Store", "Enter")
+            self.send("mouse", 4, ticket + 200, "Store")
+            state = await receipt(4, "stale")
+            shortcut.assert_not_called()
+            ticket = state["mouseTicket"]
+            self.send("mouse", 5, ticket, "Store")
+            self.send("mouse", 5, ticket, "Store")
+            state = await receipt(5, "sent")
+            self.send("mouse", 6, ticket, "Esc")
+            state = await receipt(6, "stale")
+            shortcut.assert_called_once_with("Store", console.mouse_enabled)
+            self.send("mouse", 7, state["mouseTicket"], "Esc")
+            state = await receipt(7, "sent")
+            enabled = False
+            self.send("mouse", 8, state["mouseTicket"], "Label")
+            state = await receipt(8, "disabled")
+            self.assertFalse(state["mouseKeys"])
+            self.assertNotIn("mouseTicket", state)
+            self.assertEqual(shortcut.call_count, 2)
+            self.assertTrue(self.events.empty())
 
     async def event(self):
         return await asyncio.wait_for(self.events.get(), 1)

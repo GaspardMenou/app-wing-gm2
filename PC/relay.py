@@ -4,12 +4,14 @@ import json
 import math
 import re
 import struct
+from collections import deque
 from contextlib import suppress
 
 from pythonosc.osc_message import OscMessage
 from pythonosc.osc_message_builder import OscMessageBuilder
 from websockets.exceptions import ConnectionClosed
 from console import Bank, GROUPS
+import onpc_keys
 from surface import Surface, LAYERS
 
 PORT = 9072
@@ -89,6 +91,12 @@ class Link:
         self.armed = False
         self.using_keys = False
         self.assignment_receipt = None
+        self.mouse_enabled = (None if getattr(console, "simulated", False)
+                              else getattr(console, "mouse_enabled", None))
+        self.mouse_receipt = None
+        self.mouse_ticket = 0
+        self.mouse_window = deque(maxlen=10)
+        self.mouse_after = 0
         self.control_epoch = 0
         self.epoch_client = False
 
@@ -129,6 +137,7 @@ class Link:
             return
         if address == "/wing/arm" and args == [0]:
             self.armed = False
+            self.mouse_window.clear()
             await self.release()
             await self.cancel_line()
             return
@@ -142,6 +151,7 @@ class Link:
             bank = Bank(*args)
             if bank.valid():
                 self.armed = False
+                self.mouse_window.clear()
                 await self.release()
                 await self.cancel_line()
                 self.bank = bank
@@ -159,6 +169,30 @@ class Link:
                 self.armed = True
             return
         if not self.armed:
+            return
+        if address == "/wing/mouse":
+            # Only a recent state of this bank can authorize a local shortcut.
+            if (not self.epoch_client or len(args) != 3 or type(args[0]) is not int
+                    or args[0] <= 0 or type(args[1]) is not int or type(args[2]) is not str
+                    or args[2] not in onpc_keys.SHORTCUTS):
+                return
+            request_id, ticket, action = args
+            if self.mouse_receipt and request_id <= self.mouse_receipt["id"]:
+                return
+            now = asyncio.get_running_loop().time()
+            if not self.mouse_enabled or not self.mouse_enabled():
+                result = "disabled"
+            elif not any(t == ticket and now < expiry for t, expiry in self.mouse_window):
+                result = "stale"
+            elif (self.held or getattr(self.console, "key_text", "")
+                  or (action != "Esc" and now < self.mouse_after)):
+                result = "busy"
+            else:
+                self.mouse_window.clear()
+                result = onpc_keys.shortcut(action, self.mouse_enabled)
+                if result == "sent":
+                    self.mouse_after = now + .35
+            self.mouse_receipt = dict(id=request_id, result=result)
             return
         if address == "/wing/assign":
             if (len(args) != 2 or type(args[0]) is not int or args[0] <= 0
@@ -323,6 +357,14 @@ class Link:
                     state["panelVersion"] = 1
                     if hasattr(self.console, "press"):
                         state.update(keyText=self.console.key_text, textRevision=self.console.text_revision)
+                    if self.mouse_enabled:
+                        state.update(mouseKeys=self.mouse_enabled(), mouseReceipt=self.mouse_receipt)
+                        if state["mouseKeys"]:
+                            self.mouse_ticket += 1
+                            self.mouse_window.append((self.mouse_ticket, asyncio.get_running_loop().time() + .6))
+                            state["mouseTicket"] = self.mouse_ticket
+                        else:
+                            self.mouse_window.clear()
                     state.update(group=self.group, encoders=self.encoders, followPresets=True, dimmerSteps=True,
                                  controlEpoch=self.control_epoch,
                                  presetType=self.preset_type, directValues=True,
@@ -346,6 +388,7 @@ class Link:
                     if not done:
                         if self.epoch_client:
                             self.armed = False
+                            self.mouse_window.clear()
                             self.control_epoch += 1
                             await self.release()
                             await self.cancel_line()

@@ -34,13 +34,30 @@ class Desktop(unittest.TestCase):
         self.window.deleteLater()
 
     def test_validation(self):
+        self.assertFalse(self.window.mouse_enabled.is_set())
+        self.assertFalse(self.window.mouse.isEnabled())
         self.window.check.click()
         self.assertIn("mot de passe", self.window.note.text())
         self.window.test_mode.click()
+        self.assertTrue(self.window.mouse.isHidden())
         self.window.bind.setCurrentText("0.0.0.0")
         self.window.run.click()
         self.assertFalse(self.window.busy)
         self.assertIn("IPv4", self.window.note.text())
+
+    def test_shortcut_consent_only_during_local_windows_session(self):
+        window = self.window
+        with patch("wing.sys.platform", "win32"):
+            window.local_onpc = False
+            window.listening("12345678")
+            self.assertFalse(window.mouse.isEnabled())
+            window.local_onpc = True
+            window.listening("12345678")
+            window.mouse.click()
+            self.assertTrue(window.mouse_enabled.is_set())
+            window.idle()
+            self.assertFalse(window.mouse_enabled.is_set())
+            self.assertFalse(window.mouse.isEnabled())
 
     def test_demo_pair_disconnect_stop(self):
         window = self.window

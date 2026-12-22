@@ -197,6 +197,7 @@ class Wing(QWidget):
         self.setWindowIcon(logo())
         self.resize(990, 688)
         self.stop = threading.Event()
+        self.mouse_enabled = threading.Event()
         self.busy = self.closing = False
         self.receipt = None
         self.switching = False
@@ -247,6 +248,13 @@ class Wing(QWidget):
         self.check = QPushButton("Tester la lecture")
         self.credentials.extend([self.remember, self.check])
         left.addWidget(self.remember)
+        self.mouse = QCheckBox("Souris PC · Shortcut activé")
+        self.mouse.setToolTip(
+            "Sur ce PC, active Shortcut dans grandMA2 onPC et vérifie Store (S), Assign (Alt+A) et Esc. "
+            "Coche ici pour autoriser Wing, puis remets onPC au premier plan avec la ligne vide. "
+            "Décoche pour arrêter. Cette autorisation expire à l’arrêt du relais.")
+        self.mouse.toggled.connect(lambda checked: self.mouse_enabled.set() if checked else self.mouse_enabled.clear())
+        left.addWidget(self.mouse)
         self.guide = label("Test sans show", 19, GOLD, 600)
         self.help = label("1    Démarre la simulation.\n\n2    Sur l’iPad, ouvre Wing, choisis ce PC et saisis le code.\n\n3    Le fader 1 oscille tout seul. Active les commandes sur l’iPad et bouge le fader 2 pour vérifier le retour.", 14, "#c8d2df")
         self.help.setWordWrap(True)
@@ -344,6 +352,7 @@ class Wing(QWidget):
 
     def mode(self):
         demo = self.test_mode.isChecked()
+        self.mouse.setVisible(not demo and sys.platform == "win32")
         for field in self.credentials:
             field.setVisible(not demo)
         self.guide.setVisible(demo)
@@ -355,6 +364,8 @@ class Wing(QWidget):
 
     def idle(self):
         self.busy = False
+        self.mouse.setChecked(False)
+        self.mouse.setEnabled(False)
         if self.switching or self.receipt:
             QApplication.instance().quit()
             return
@@ -383,6 +394,7 @@ class Wing(QWidget):
             self.receipt = None
             self.code.setText(code[:4]+" "+code[4:])
             demo = self.test_mode.isChecked()
+            self.mouse.setEnabled(not demo and sys.platform == "win32" and self.local_onpc)
             self.badge.setText("●   Simulation  ·  sans show" if demo else "●   Relais onPC actif")
             self.badge.setStyleSheet(f"font-weight:600; color:{GOLD if demo else MINT}")
             self.show_state(None)
@@ -420,6 +432,8 @@ class Wing(QWidget):
 
     def start(self, test):
         if self.busy:
+            self.mouse.setChecked(False)
+            self.mouse.setEnabled(False)
             self.stop.set()
             self.run.setEnabled(False)
             self.note.setText("Arrêt en cours…")
@@ -453,6 +467,7 @@ class Wing(QWidget):
                     return
                 self.saved = profile
         self.stop.clear()
+        self.local_onpc = not demo and not test and target in interfaces()
         self.show_state(None)
         self.busy = True
         self.note.setText("Vérification en lecture seule…" if test else "Démarrage…")
@@ -470,7 +485,10 @@ class Wing(QWidget):
             status = self.message.emit
 
             def factory():
-                return Simulator(status) if demo else Console(target, user, password)
+                if demo:
+                    return Simulator(status)
+                return Console(target, user, password,
+                               self.mouse_enabled.is_set if self.local_onpc else None)
 
             try:
                 if test:
@@ -497,6 +515,7 @@ class Wing(QWidget):
 
     def closeEvent(self, event):
         if self.busy:
+            self.mouse.setChecked(False)
             self.closing = True
             self.stop.set()
             self.setEnabled(False)
