@@ -8,3 +8,5 @@ __pycache__/
 *.zip
 *.spec
 Livrables/
+/xtool/
+/.bsp/

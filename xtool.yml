@@ -1,0 +1,5 @@
+version: 1
+bundleID: fr.gaspardmenou.wing
+product: Wing
+infoPath: Support/Wing-Info.plist
+skipLSP: true
