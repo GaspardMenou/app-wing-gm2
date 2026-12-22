@@ -25,6 +25,7 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         self.no_marker = False
         self.drop_types = 0
         self.requests = []
+        self.keepalives = []
         self.ma = await serve(self.onpc, "127.0.0.1", 0)
         port = self.ma.sockets[0].getsockname()[1]
         self.relay = Relay("12345678", lambda: Console(f"127.0.0.1:{port}", "sim", "sim"), lambda s: None)
@@ -45,8 +46,12 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         async for message in ws:
             data = json.loads(message)
             kind = data.get("requestType")
-            if not kind:
+            if not kind and data == {"session": 0}:
                 await ws.send('{"session":123,"forceLogin":true}')
+            elif not kind:
+                self.keepalives.append(message)
+                if len(self.keepalives) % 2:
+                    await ws.send('{"session":123,"forceLogin":false}')
             elif kind == "login":
                 assert '"requestType":"login"' in message and data["session"] == 123
                 await ws.send('{"responseType":"login","result":true}')
@@ -159,6 +164,32 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
                                        json.dumps(dict(playback(0, 6, 35), pageIndex=1))]
         self.assertAlmostEqual((await console.read(Bank(1, 0, 6)))[0]["level"], .35)
         self.assertEqual(console.ws.send.await_count, 1)
+
+    async def test_ma_session_renewed_during_continuous_playback(self):
+        from unittest.mock import patch
+        with patch("console.SESSION_INTERVAL", .16):
+            await self.begin()
+            async with asyncio.timeout(2):
+                while len(self.keepalives) < 3:
+                    state = await self.snapshot()
+                    self.assertEqual(len(state["strips"]), 6)
+            self.assertGreater(len(self.requests), len(self.keepalives))
+            self.assertTrue(all(m == '{"session":123}' for m in self.keepalives))
+            self.assertEqual(self.relay.sessions, 1)
+            self.assertEqual(self.relay.keepalives, len(self.keepalives))
+            self.assertNotIn("keepalives", state)
+            self.assertTrue(self.events.empty())
+
+    async def test_ma_renewal_never_accepts_another_session(self):
+        from unittest.mock import AsyncMock
+        console = Console("127.0.0.1", "test", "test")
+        console.session = 123
+        console.next_keepalive = 0
+        console.ws = AsyncMock()
+        console.ws.recv.return_value = '{"session":124,"forceLogin":true}'
+        with self.assertRaisesRegex(ValueError, "Session MA interrompue"):
+            await console.read(Bank(0, 0, 6))
+        self.assertEqual(console.ws.send.await_args_list[0].args, ('{"session":123}',))
 
     async def test_bank_switch_releases_and_locks(self):
         await self.begin()

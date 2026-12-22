@@ -8,6 +8,7 @@ from contextlib import suppress
 
 from pythonosc.osc_message import OscMessage
 from pythonosc.osc_message_builder import OscMessageBuilder
+from websockets.exceptions import ConnectionClosed
 from console import Bank, GROUPS
 from surface import Surface, LAYERS
 
@@ -319,7 +320,8 @@ class Link:
                     writer.write(frame("/wing/state", json.dumps(state, allow_nan=False)))
                     await asyncio.wait_for(writer.drain(), 5)
                     if self.monitor:
-                        self.monitor(dict(state, armed=self.armed, requested=requested))
+                        self.monitor(dict(state, armed=self.armed, requested=requested,
+                                          keepalives=getattr(self.console, "keepalives", 0)))
             await asyncio.sleep(0.06)
 
     async def run(self, reader, writer):
@@ -367,10 +369,13 @@ class Relay:
         self.changes = 0
         self.sessions = 0
         self.gaps = 0
+        self.keepalives = 0
+        self.last_failure = None
         self._epoch = 0
 
     def observe(self, data):
         now = asyncio.get_running_loop().time()
+        self.keepalives = data.get("keepalives", 0)
         epoch = data.get("controlEpoch", 0)
         if (self.last_feedback and now - self.last_feedback > .8) or epoch != self._epoch:
             self.gaps += 1
@@ -400,6 +405,7 @@ class Relay:
                 return
             self.active = accepted = True
             self.sessions += 1
+            self.keepalives = 0
             self._epoch = 0
             self.last_feedback = 0.0
             self.current_type, self.changes = None, 0
@@ -413,6 +419,10 @@ class Relay:
                 self.status("iPad déconnecté · en attente")
         except Exception as error:
             if accepted:
+                # Only expose a fixed category. Exception text may include private data.
+                self.last_failure = ("webremote-closed" if isinstance(error, ConnectionClosed) else
+                                     "timeout" if isinstance(error, TimeoutError) else
+                                     "invalid-response" if isinstance(error, ValueError) else "other")
                 message = str(error) if type(error) is ValueError else "Connexion interrompue · vérifier IP et Web Remote"
                 self.status(message)
                 with suppress(Exception):

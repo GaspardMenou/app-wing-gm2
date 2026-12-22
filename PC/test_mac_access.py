@@ -17,6 +17,16 @@ import threading
 
 
 class AccessTests(unittest.IsolatedAsyncioTestCase):
+    async def test_session_diagnostic_omits_web_remote_payload(self):
+        relay = Relay("12345678", lambda: Simulator(lambda _: None), lambda _: None)
+        relay.active = True
+        relay.last_failure = "webremote-closed"
+        relay.observe(dict(keepalives=6, strips=[{"name": "private name"}], keyText="private line"))
+        status = await mac_access.diagnostics(relay)
+        self.assertEqual(status["keepalives"], 6)
+        self.assertEqual(status["lastFailure"], "webremote-closed")
+        self.assertNotIn("private", json.dumps(status))
+
     async def test_real_listener_restart_and_repair(self):
         local = "127.0.0.1"
         with socket.socket() as a, socket.socket() as b:

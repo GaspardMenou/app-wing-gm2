@@ -9,6 +9,7 @@ from websockets.asyncio.client import connect
 
 GROUPS = ("Dimmer", "Position", "Gobo", "Color", "Beam", "Focus", "Control", "Shapers", "Video")
 TYPES = ("All", *GROUPS)
+SESSION_INTERVAL = 5.0
 
 
 def selected(value):
@@ -101,6 +102,8 @@ class Console:
         # Required by the MA2 login format. Never logged or sent to the iPad.
         self.digest = hashlib.md5(password.encode(), usedforsecurity=False).hexdigest()
         self.session = 0
+        self.next_keepalive = None
+        self.keepalives = 0
         self.key_text = ""
         self.text_revision = 0
         self.preset_type = None
@@ -164,6 +167,7 @@ class Console:
             await self.send(requestType="login", username=self.user, password=self.digest, maxRequests=10)
             if not (await self.response("login")).get("result"):
                 raise ValueError("Identifiants MA refusés")
+            self.next_keepalive = asyncio.get_running_loop().time() + SESSION_INTERVAL
             return self
         except BaseException:
             await self.__aexit__()
@@ -176,6 +180,14 @@ class Console:
         await self.ws.close()
 
     async def read(self, bank):
+        # MA2's application keepalive is a session-only message. WebSocket
+        # pings and playback reads do not replace it. Keep a single receiver:
+        # response() handles an optional session reply before the playback.
+        now = asyncio.get_running_loop().time()
+        if self.next_keepalive is not None and now >= self.next_keepalive:
+            await self.send()
+            self.keepalives += 1
+            self.next_keepalive = now + SESSION_INTERVAL
         start = bank.start // 5 * 5
         end = (bank.start + bank.count + 4) // 5 * 5
         await self.send(requestType="playbacks", startIndex=[start], itemsCount=[end - start],
