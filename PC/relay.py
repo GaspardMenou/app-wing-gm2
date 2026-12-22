@@ -32,7 +32,8 @@ async def receive(reader):
 
 
 class Link:
-    def __init__(self, console):
+    def __init__(self, console, monitor=None):
+        self.monitor = monitor
         self.console = console
         self.bank = None
         self.strips = {}
@@ -170,6 +171,8 @@ class Link:
                                  simulated=getattr(self.console, "simulated", False))
                     writer.write(frame("/wing/state", json.dumps(state, allow_nan=False)))
                     await asyncio.wait_for(writer.drain(), 1)
+                    if self.monitor:
+                        self.monitor(dict(state, armed=self.armed))
             await asyncio.sleep(0.06)
 
     async def run(self, reader, writer):
@@ -189,7 +192,8 @@ class Link:
 
 
 class Relay:
-    def __init__(self, code, factory, status):
+    def __init__(self, code, factory, status, monitor=None):
+        self.monitor = monitor
         self.code, self.factory, self.status = code, factory, status
         self.active = False
         self.clients = set()
@@ -210,7 +214,7 @@ class Relay:
             async with self.factory() as console:
                 self.status("Simulation · iPad connecté" if getattr(console, "simulated", False)
                             else "iPad et onPC connectés")
-                await Link(console).run(reader, writer)
+                await Link(console, self.monitor).run(reader, writer)
         except (asyncio.IncompleteReadError, ConnectionResetError):
             if accepted:
                 self.status("iPad déconnecté · en attente")
@@ -224,6 +228,8 @@ class Relay:
         finally:
             if accepted:
                 self.active = False
+                if self.monitor:
+                    self.monitor(None)
             writer.close()
             self.clients.discard(task)
 

@@ -2,6 +2,14 @@
 
 Prototype du 22 décembre 2026. La tablette remplace une surface de commande à l’écran. Elle ne débloque aucun paramètre DMX et ne remplace pas le matériel MA pour les sorties. Les Wings USB restent reliées au PC.
 
+## Wing Relay 0.3.1 pour Windows
+
+L’application de bureau affiche le nom du PC, son interface réseau et le code de jumelage une fois le relais prêt. Le mode **Simulation** fonctionne sans identifiants. Le mode **onPC** utilise le compte Web Remote du show. Décocher la mémorisation efface le profil enregistré dans le coffre Windows.
+
+Le moniteur reproduit les six ou quinze faders, l’état des commandes et les encodeurs reçus. Il ne commande pas le show. Une perte de retour efface les niveaux après 800 ms. Le bouton **Tester la lecture** affiche un instantané de six faders sans ouvrir le relais. Pour changer de mode, arrêter le relais.
+
+Le [guide xtool](Support/README.md) utilise les mêmes sources que Playgrounds. Sous Windows, la construction d’une IPA et la signature Apple sont deux étapes distinctes. Une IPA non signée ne s’installe pas directement.
+
 ## Version 0.3 · Sélections et encodeurs
 
 Utiliser le ZIP et le relais de la **même version**. Dans Connexion, le pavé intégré saisit le code et l’adresse IPv4 facultative sans clavier système. Le bouton Coller reste disponible. Sur Windows, la case Mémoriser utilise le Gestionnaire d’identifiants. Le code de jumelage change au redémarrage du relais.
@@ -14,7 +22,7 @@ Pour le show, créer un utilisateur dédié dans Setup → User & Profiles Setup
 
 ## Détection du PC
 
-Sur Windows, sélectionner la carte réseau de régie puis cliquer sur **Test iPad sans show**. Sur l’iPad, toucher **Démo**. Wing découvre les relais actifs sur le réseau local via Bonjour (`_wing-gm2._tcp`). Un relais unique est présélectionné. Si plusieurs apparaissent, choisir le PC par son nom. Vérifier le nom puis saisir le code à huit chiffres affiché sur ce PC. Aucun identifiant ne figure dans l’annonce.
+Sur Windows, sélectionner la carte réseau de régie puis cliquer sur **Simulation** puis **Démarrer la simulation**. Sur l’iPad, toucher **Démo**. Wing découvre les relais actifs sur le réseau local via Bonjour (`_wing-gm2._tcp`). Un relais unique est présélectionné. Si plusieurs apparaissent, choisir le PC par son nom. Vérifier le nom puis saisir le code à huit chiffres affiché sur ce PC. Aucun identifiant ne figure dans l’annonce.
 
 Le fader 1 « Auto PC » oscille et les autres faders renvoient les gestes vers le PC après activation. Ce test n’ouvre aucune connexion au show. Cliquer sur Arrêter avant de passer au relais réel. Si le réseau filtre le multicast ou si le relais est en version 0.1, activer **Saisir l’adresse IP**. Les deux appareils doivent pouvoir communiquer sur TCP 9072. Bonjour utilise UDP 5353. La découverte reste facultative.
 
@@ -37,7 +45,7 @@ Le fader 1 « Auto PC » oscille et les autres faders renvoient les gestes vers 
 
 ## Vérification au 22 décembre 2026
 
-Le premier projet a démarré dans Swift Playground. Le fader 1 du simulateur Windows a bien bougé sur l’iPad. Le serveur local onPC 3.9.63.6 répond, mais l’authentification avec un compte dédié et les données de show restent à valider. Aucun essai de commande sur le show. Les nouvelles vues de la 0.3 doivent encore être compilées et essayées sur iPad. Les tests de protocole utilisent un serveur simulé.
+Le premier projet a démarré dans Swift Playground. Le fader 1 du simulateur Windows a bien bougé sur l’iPad. Le serveur local onPC 3.9.63.6 répond, mais l’authentification avec un compte dédié et les données de show restent à valider. Aucun essai de commande sur le show. Les nouvelles vues de la 0.3 doivent encore être compilées et essayées sur iPad. Les tests de protocole utilisent un serveur simulé. Les 25 tests Windows incluent le jumelage sur la boucle locale, le retour de 15 faders et la déconnexion de la tablette simulée.
 
 ## Développement sous Windows
 
@@ -46,7 +54,7 @@ Avec Python 3.13 et uv, depuis la racine du projet, exécuter au choix les comma
 ```powershell
 uv run --no-project --with-requirements PC/requirements.txt python PC/wing.py
 uv run --no-project --with-requirements PC/requirements.txt python -m unittest discover -s PC -v
-uv run --no-project --with-requirements PC/requirements.txt --with pyinstaller pyinstaller --collect-all zeroconf --onefile --windowed --name WingRelay --distpath Livrables --workpath .build PC/wing.py
+uv run --no-project --with-requirements PC/requirements.txt --with pyinstaller pyinstaller --icon PC/Wing.ico --collect-all zeroconf --onefile --windowed --name WingRelay --distpath Livrables --workpath .build PC/wing.py
 python -m zipfile -c Livrables/Wing-iPad.zip Wing.swiftpm
 ```
 

@@ -216,6 +216,8 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(info.properties, {})
 
     async def test_simulator_moves_and_echoes_without_onpc(self):
+        readings = []
+        self.relay.monitor = readings.append
         console = Simulator(lambda message: None)
         self.relay.factory = lambda: console
         first = await self.begin()
@@ -228,6 +230,11 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
                 break
         self.assertEqual(next_state["strips"][1]["level"], .75)
         self.assertNotEqual(first["strips"][0]["level"], next_state["strips"][0]["level"])
+        self.assertFalse(readings[0]["armed"])
+        self.assertTrue(readings[-1]["armed"])
+        self.assertEqual(readings[-1]["strips"][1]["level"], .75)
+        await self.relay.stop()
+        self.assertIsNone(readings[-1])
         self.assertTrue(self.events.empty())
 
     def test_osc_vector(self):
