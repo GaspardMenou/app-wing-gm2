@@ -8,7 +8,7 @@ from contextlib import suppress
 
 from pythonosc.osc_message import OscMessage
 from pythonosc.osc_message_builder import OscMessageBuilder
-from console import Bank
+from console import Bank, GROUPS
 
 PORT = 9072
 COMMAND = re.compile(r"(?:Fixture|Channel|Group|Preset|Exec|Select|GoBack|Go|Off|Clear|Thru|At|Full|Time|[0-9 .+−-]){1,120}")
@@ -37,6 +37,10 @@ class Link:
         self.strips = {}
         self.held = set()
         self.fresh_until = 0
+        self.group = None
+        self.encoders = []
+        self.next_read = 0
+        self.encoder_support = True
         self.armed = False
 
     async def release(self):
@@ -46,6 +50,11 @@ class Link:
 
     async def handle(self, address, args):
         if address == "/wing/ping" and not args:
+            return
+        if address == "/wing/group" and len(args) == 1 and args[0] in GROUPS:
+            self.group = args[0]
+            self.encoders = []
+            self.next_read = 0
             return
         if address == "/wing/arm" and args == [0]:
             self.armed = False
@@ -71,6 +80,14 @@ class Link:
             self.armed = True
             return
         if not self.armed:
+            return
+        if address == "/wing/turn" and len(args) == 4:
+            group, token, steps, fine = args
+            if (self.group == group and type(steps) is int and 0 < abs(steps) <= 256
+                    and type(fine) is int and fine in (0, 1)
+                    and any(item["token"] == token for item in self.encoders)):
+                await self.console.turn(token, steps, fine)
+                self.next_read = 0
             return
         if address == "/wing/command" and len(args) == 1:
             line = args[0]
@@ -106,10 +123,24 @@ class Link:
             bank = self.bank
             if bank:
                 strips = await self.console.read(bank)
+                group = self.group
+                now = asyncio.get_running_loop().time()
+                if group and now >= self.next_read and self.encoder_support:
+                    try:
+                        wheels = await asyncio.wait_for(self.console.wheels(group), .32)
+                    except (TimeoutError, KeyError, TypeError, AttributeError):
+                        # A missing optional response must not block playback.
+                        self.encoder_support = False
+                        wheels = []
+                    if group == self.group:
+                        self.encoders = wheels
+                        self.next_read = now + .18
                 if self.bank is bank:
                     self.strips = strips
                     self.fresh_until = asyncio.get_running_loop().time() + 0.8
                     state = dict(page=bank.page, first=bank.start, count=bank.count, strips=list(strips.values()))
+                    state.update(group=self.group, encoders=self.encoders,
+                                 simulated=getattr(self.console, "simulated", False))
                     writer.write(frame("/wing/state", json.dumps(state, allow_nan=False)))
                     await asyncio.wait_for(writer.drain(), 1)
             await asyncio.sleep(0.06)

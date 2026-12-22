@@ -7,6 +7,30 @@ from dataclasses import dataclass
 
 from websockets.asyncio.client import connect
 
+GROUPS = ("Dimmer", "Position", "Gobo", "Color", "Beam", "Focus", "Control", "Shapers", "Video")
+
+
+def decode_encoders(packet, group):
+    """Resolve the actual MA attribute name, never a user-supplied command."""
+    for preset in packet.get("pre") or []:
+        if not isinstance(preset, dict):
+            continue
+        names = {str(preset.get(field, "")).casefold() for field in ("np", "n", "p")}
+        if group.casefold() not in names:
+            continue
+        result = []
+        for feature in preset.get("fea") or []:
+            for attr in (feature or {}).get("att") or []:
+                name = (attr or {}).get("n")
+                if not isinstance(name, str) or not name or any(e["token"] == name for e in result):
+                    continue
+                result.append(dict(id=len(result), token=name, name=str(attr.get("np") or name),
+                                   value=str(attr.get("t") or "—")))
+                if len(result) == 4:
+                    return result
+        return result
+    return []
+
 
 @dataclass(frozen=True)
 class Bank:
@@ -19,7 +43,9 @@ class Bank:
                 and 0 <= self.start <= 90 - self.count)
 
     def decode(self, packet):
-        if packet.get("pageIndex", self.page) != self.page:
+        if (packet.get("pageIndex", self.page) != self.page
+                or packet.get("iPage", self.page + 1) != self.page + 1
+                or packet.get("responseSubType", 2) != 2):
             raise ValueError("Page inattendue")
         strips = {}
         for group in packet.get("itemGroups", []):
@@ -35,7 +61,7 @@ class Bank:
                             continue
                         fader = block.get("fader") or {}
                         low, high = float(fader.get("min", 0)), float(fader.get("max", 1))
-                        value = fader.get("v")
+                        value = fader.get("v", 0 if "max" in fader else None)
                         level = None
                         if value is not None and high > low:
                             level = min(1, max(0, (float(value) - low) / (high - low)))
@@ -69,7 +95,9 @@ class Console:
                 data = json.loads(await self.ws.recv())
                 if data.get("session") == -1:
                     raise ValueError("Web Remote désactivé · Remotes → Login Enabled")
-                if data.get("accessDenied") or "connections_limit_reached" in data:
+                if "connections_limit_reached" in data:
+                    raise ValueError("Limite de sessions Web Remote atteinte")
+                if data.get("accessDenied"):
                     raise ValueError("Accès Web Remote refusé")
                 if kind is None and data.get("session", 0) > 0:
                     return data
@@ -79,6 +107,8 @@ class Console:
                     return data
 
     async def __aenter__(self):
+        if self.user.casefold() == "administrator":
+            raise ValueError("Web Remote refuse Administrator. Utiliser un compte dédié.")
         self.ws = await connect(self.url, open_timeout=4, close_timeout=1, proxy=None)
         try:
             await asyncio.wait_for(self.ws.recv(), 3)  # server ready
@@ -99,10 +129,20 @@ class Console:
         await self.ws.close()
 
     async def read(self, bank):
-        await self.send(requestType="playbacks", startIndex=[bank.start], itemsCount=[bank.count],
+        start = bank.start // 5 * 5
+        end = (bank.start + bank.count + 4) // 5 * 5
+        await self.send(requestType="playbacks", startIndex=[start], itemsCount=[end - start],
                         pageIndex=bank.page, itemsType=[2], view=2, execButtonViewMode=2,
                         buttonsViewMode=0, maxRequests=1)
         return bank.decode(await self.response("playbacks"))
+
+    async def wheels(self, group):
+        await self.send(requestType="presetTypes", type="full", maxRequests=1)
+        return decode_encoders(await self.response("presetTypes"), group)
+
+    async def turn(self, token, steps, fine):
+        await self.send(requestType="encoder", name=token, value=steps,
+                        resolution=int(fine), maxRequests=0)
 
     async def control(self, page, index, **fields):
         await self.send(requestType="playbacks_userInput", pageIndex=page, execIndex=index,

@@ -10,6 +10,20 @@ class Simulator:
         self.status = status
         self.values = {}
         self.pressed = set()
+        self.attributes = {}
+
+    async def wheels(self, group):
+        names = {"Position": ["Pan", "Tilt", "Pan Fine", "Tilt Fine"],
+                 "Color": ["Red", "Green", "Blue", "White"], "Dimmer": ["Dimmer"],
+                 "Focus": ["Focus", "Zoom"], "Beam": ["Iris", "Frost", "Prism", "Shutter"]}
+        labels = names.get(group, [f"{group} {i + 1}" for i in range(4)])
+        return [dict(id=i, name=label, token=label,
+                     value=f"{self.attributes.get(label, 50.0):.2f}%") for i, label in enumerate(labels)]
+
+    async def turn(self, token, steps, fine):
+        value = self.attributes.get(token, 50.0) + steps * (0.04 if fine else 0.4)
+        self.attributes[token] = min(100, max(0, value))
+        self.status(f"Simulation · {token} · {self.attributes[token]:.2f}%")
 
     async def __aenter__(self):
         return self

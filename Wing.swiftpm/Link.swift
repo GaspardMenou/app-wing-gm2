@@ -21,7 +21,7 @@ enum OSC {
         var payload = Data()
         for arg in arguments {
             switch arg {
-            case .i(let n): tags += "i"; payload += word(UInt32(n))
+            case .i(let n): tags += "i"; payload += word(UInt32(truncatingIfNeeded: n))
             case .f(let v): tags += "f"; payload += word(Float(v).bitPattern)
             case .s(let s): tags += "s"; payload += padded(s)
             }
@@ -37,9 +37,29 @@ enum OSC {
     }
 }
 
+struct EncoderState: Identifiable, Decodable, Equatable {
+    let id: Int
+    let name: String
+    var value: String
+    let token: String
+
+    static func sample(_ group: String) -> [EncoderState] {
+        let labels = ["Position": ["Pan", "Tilt", "Pan Fine", "Tilt Fine"],
+                      "Color": ["Red", "Green", "Blue", "White"], "Dimmer": ["Dimmer"],
+                      "Focus": ["Focus", "Zoom"], "Beam": ["Iris", "Frost", "Prism", "Shutter"]]
+        let names = labels[group] ?? (1...4).map { "\(group) \($0)" }
+        return names.enumerated().map { index, name in
+            EncoderState(id: index, name: name, value: "50.00%", token: name)
+        }
+    }
+}
+
 struct Snapshot: Decodable {
     let page, first, count: Int
     let strips: [Strip]
+    let group: String?
+    let encoders: [EncoderState]?
+    let simulated: Bool?
 }
 
 @MainActor
@@ -51,6 +71,32 @@ final class Desk: ObservableObject {
     @Published private(set) var armed = true
     @Published var line = ""
     @Published var last = ""
+    @Published private(set) var encoders = EncoderState.sample("Position")
+    @Published private(set) var encoderGroup = "Position"
+    private var simulatedWheels = [String: [EncoderState]]()
+    private var turns = [String: (steps: Int, fine: Bool)]()
+
+    func selectEncoderGroup(_ group: String) {
+        turns.removeAll()
+        encoderGroup = group
+        encoders = demo ? (simulatedWheels[group] ?? EncoderState.sample(group)) : []
+        if connected { send("group", .s(group)) }
+    }
+
+    func turn(_ id: Int, steps: Int, fine: Bool) {
+        guard ready, armed, steps != 0, let index = encoders.firstIndex(where: { $0.id == id }) else { return }
+        let wheel = encoders[index]
+        if demo {
+            let old = Double(wheel.value.dropLast()) ?? 50
+            let new = min(100, max(0, old + Double(steps) * (fine ? 0.04 : 0.4)))
+            encoders[index].value = String(format: "%.2f%%", new)
+            simulatedWheels[encoderGroup] = encoders
+        } else {
+            let previous = turns[wheel.token]
+            let delta = (previous?.fine == fine ? previous?.steps ?? 0 : 0) + steps
+            turns[wheel.token] = (max(-256, min(256, delta)), fine)
+        }
+    }
     private var socket: NWConnection?
     private var timer: Task<Void, Never>?
     private var deadline = ContinuousClock.now
@@ -67,6 +113,7 @@ final class Desk: ObservableObject {
         timer?.cancel()
         timer = nil
         demo = false
+        encoders = []
         strips = []
         status = message
         line = ""
@@ -76,6 +123,7 @@ final class Desk: ObservableObject {
     func simulate() {
         close("Démo")
         demo = true
+        selectEncoderGroup(encoderGroup)
         select(bank)
         armed = true
     }
@@ -115,6 +163,7 @@ final class Desk: ObservableObject {
         link.start(queue: .main)
         send("hello", .s(code))
         subscribe()
+        send("group", .s(encoderGroup))
         receive(link, size: nil)
         timer = Task { [weak self] in
             var tick = 0
@@ -131,6 +180,11 @@ final class Desk: ObservableObject {
                     self.send("fader", .i(self.bank.page), .i(id), .f(value))
                 }
                 self.pending.removeAll(keepingCapacity: true)
+                for (token, turn) in self.turns where self.armed && turn.steps != 0 {
+                    self.send("turn", .s(self.encoderGroup), .s(token),
+                              .i(turn.steps), .i(turn.fine ? 1 : 0))
+                }
+                self.turns.removeAll(keepingCapacity: true)
             }
         }
     }
@@ -167,7 +221,11 @@ final class Desk: ObservableObject {
                    !state.strips.isEmpty,
                    state.strips.allSatisfy({ self.bank.indices.contains($0.id) && $0.keys.count == 3 }) {
                     if self.strips != state.strips { self.strips = state.strips }
-                    if self.status != "En ligne" { self.status = "En ligne" }
+                    let status = state.simulated == true ? "Test réseau" : "En ligne"
+                    if self.status != status { self.status = status }
+                    if state.group == self.encoderGroup, let encoders = state.encoders, self.encoders != encoders {
+                        self.encoders = encoders
+                    }
                     self.deadline = .now + .milliseconds(800)
                 }
                 self.receive(link, size: nil)
@@ -182,6 +240,7 @@ final class Desk: ObservableObject {
         }
         held.removeAll()
         pending.removeAll()
+        turns.removeAll()
         armed = false
     }
 

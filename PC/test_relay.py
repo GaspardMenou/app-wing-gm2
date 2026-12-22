@@ -4,7 +4,7 @@ import unittest
 
 from websockets.asyncio.server import serve
 
-from console import Bank, Console
+from console import Bank, Console, decode_encoders
 from relay import Relay, frame, receive
 from wing import advertisement, SERVICE
 from simulator import Simulator
@@ -21,6 +21,7 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.events = asyncio.Queue()
         self.value = 35
+        self.requests = []
         self.ma = await serve(self.onpc, "127.0.0.1", 0)
         port = self.ma.sockets[0].getsockname()[1]
         self.relay = Relay("12345678", lambda: Console(f"127.0.0.1:{port}", "sim", "sim"), lambda s: None)
@@ -47,7 +48,12 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
                 assert '"requestType":"login"' in message and data["session"] == 123
                 await ws.send('{"responseType":"login","result":true}')
             elif kind == "playbacks":
+                self.requests.append(data)
                 await ws.send(json.dumps(playback(data["startIndex"][0], data["itemsCount"][0], self.value)))
+            elif kind == "presetTypes":
+                await ws.send(json.dumps(dict(responseType="presetTypes", type="full",
+                    pre=[dict(np="Position", fea=[dict(att=[dict(n="PAN", np="Pan", t="30°"),
+                                                           dict(n="TILT", np="Tilt", t="12°")])])])))
             elif kind != "close":
                 await self.events.put(data)
 
@@ -110,6 +116,60 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
     def test_out_of_bank(self):
         with self.assertRaises(ValueError):
             Bank(0, 15, 15).decode(playback(0, 6))
+
+    def test_ma2_page_and_zero(self):
+        data = playback(0, 5)
+        data.update(iPage=1, responseSubType=2)
+        blocks = data["itemGroups"][0]["items"][0][0]["executorBlocks"]
+        del blocks[0]["fader"]["v"]
+        del blocks[1]["fader"]
+        strips = Bank(0, 0, 6).decode(data)
+        self.assertEqual(strips[0]["level"], 0)
+        self.assertIsNone(strips[1]["level"])
+        with self.assertRaises(ValueError):
+            Bank(1, 0, 6).decode(data)
+
+    async def test_ma2_blocks(self):
+        await self.begin()
+        self.send("bank", 0, 6, 6)
+        state = await self.snapshot()
+        self.assertEqual([x["id"] for x in state["strips"]], list(range(6, 12)))
+        self.assertEqual(self.requests[-1]["startIndex"], [5])
+        self.assertEqual(self.requests[-1]["itemsCount"], [10])
+
+    async def test_encoder_scope_and_precision(self):
+        await self.begin()
+        self.send("group", "Position")
+        for _ in range(4):
+            state = await self.snapshot()
+            if state["encoders"]:
+                break
+        self.assertEqual(state["encoders"][0]["value"], "30°")
+        self.send("turn", "Position", "PAN", 8, 0)  # locked
+        self.send("arm", 1)
+        self.send("turn", "Color", "PAN", 7, 0)
+        self.send("turn", "Position", "INVALID", 7, 0)
+        self.send("turn", "Position", "PAN", -3, 1)
+        message = await self.event()
+        self.assertEqual(message, dict(requestType="encoder", name="PAN", value=-3,
+                                       resolution=1, maxRequests=0, session=123))
+        self.send("turn", "Position", "TILT", 15, 0)
+        self.assertEqual((await self.event())["value"], 15)
+
+    async def test_rotary_simulator(self):
+        self.relay.factory = lambda: Simulator(lambda text: None)
+        await self.begin()
+        self.send("group", "Position")
+        current = await self.snapshot()
+        self.assertEqual(current["encoders"][0]["name"], "Pan")
+        self.send("arm", 1)
+        self.send("turn", "Position", "Pan", -10, 1)
+        for _ in range(5):
+            state = await self.snapshot()
+            if state["encoders"][0]["value"] == "49.60%":
+                break
+        self.assertEqual(state["encoders"][0]["value"], "49.60%")
+        self.assertEqual(state["encoders"][1]["value"], "50.00%")
 
     def test_bonjour_has_no_credentials(self):
         info = advertisement("192.168.10.8")
