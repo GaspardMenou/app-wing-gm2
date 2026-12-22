@@ -101,15 +101,15 @@ final class Desk: ObservableObject {
         send("bank", .i(bank.page), .i(bank.first), .i(bank.count))
     }
 
-    func connect(host: String, code: String) {
+    func connect(endpoint: NWEndpoint, code: String) {
         close("Connexion…")
-        guard let ip = IPv4Address(host), code.count == 8 else {
+        guard code.count == 8 else {
             status = "IP ou code invalide"
             return
         }
         let tcp = NWProtocolTCP.Options()
         tcp.noDelay = true
-        let link = NWConnection(host: .ipv4(ip), port: 9072, using: NWParameters(tls: nil, tcp: tcp))
+        let link = NWConnection(to: endpoint, using: NWParameters(tls: nil, tcp: tcp))
         socket = link
         deadline = .now + .seconds(8)
         link.start(queue: .main)

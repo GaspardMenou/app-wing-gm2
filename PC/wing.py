@@ -7,19 +7,43 @@ import sys
 import threading
 import tkinter as tk
 from tkinter import ttk
+from zeroconf import IPVersion, ServiceInfo
+from zeroconf.asyncio import AsyncZeroconf
 
 from console import Bank, Console
+from simulator import Simulator
 from relay import PORT, Relay
+
+
+SERVICE = "_wing-gm2._tcp.local."
+
+
+def advertisement(host):
+    name = socket.gethostname().split(".")[0][:48]
+    return ServiceInfo(SERVICE, f"Wing · {name}.{SERVICE}",
+                       addresses=[socket.inet_aton(host)], port=PORT,
+                       server=f"wing-{host.replace('.', '-')}.local.")
 
 
 async def serve(host, code, factory, status, stop):
     relay = Relay(code, factory, status)
     server = await asyncio.start_server(relay.client, host, PORT)
     async with server:
-        status(f"En attente de l’iPad sur {host} · TCP {PORT}")
-        while not stop.is_set():
-            await asyncio.sleep(.1)
-    await relay.stop()
+        mdns = None
+        try:
+            try:
+                mdns = AsyncZeroconf(interfaces=[host], ip_version=IPVersion.V4Only)
+                await mdns.async_register_service(advertisement(host), allow_name_change=True)
+                status(f"Bonjour actif · {host} · TCP {PORT}")
+            except Exception:
+                status(f"Bonjour indisponible · saisir {host} sur l’iPad")
+            while not stop.is_set():
+                await asyncio.sleep(.1)
+        finally:
+            server.close()
+            await relay.stop()
+            if mdns is not None:
+                await mdns.async_close()
 
 
 async def probe(factory, status):
@@ -69,15 +93,15 @@ def main(smoke=False):
     closing = False
     busy = False
 
-    def start(test):
+    def start(test, simulate=False):
         nonlocal busy
         if busy:
             stop.set()
             return
         try:
             host = str(ipaddress.IPv4Address(bind.get()))
-            target = str(ipaddress.IPv4Address(entries[0].get()))
-            if host == "0.0.0.0" or not entries[1].get().strip():
+            target = None if simulate else str(ipaddress.IPv4Address(entries[0].get()))
+            if host == "0.0.0.0" or not simulate and not entries[1].get().strip():
                 raise ValueError()
         except ValueError:
             status.config(text="Vérifier les deux adresses IPv4 et le nom d’utilisateur.")
@@ -85,15 +109,18 @@ def main(smoke=False):
         user, password = entries[1].get().strip(), entries[2].get()
         code = str(secrets.randbelow(90000000) + 10000000)
         pin.config(text="—" if test else code)
+        root.title("Wing 0.2   /   TEST SANS SHOW" if simulate else "Wing 0.2   /   Relais grandMA2")
         busy = True
         stop.clear()
-        for widget in [bind, *entries, check]:
+        for widget in [bind, *entries, check, demo]:
             widget.config(state="disabled")
         run.config(text="Arrêter", state="disabled" if test else "normal")
         status.config(text="Connexion…" if test else "Démarrage…")
 
         def worker():
             def factory():
+                if simulate:
+                    return Simulator(events.put)
                 return Console(target, user, password)
             try:
                 asyncio.run(probe(factory, events.put) if test else serve(host, code, factory, events.put, stop))
@@ -109,6 +136,8 @@ def main(smoke=False):
 
     check = ttk.Button(panel, text="Tester la lecture", command=lambda: start(True))
     run = ttk.Button(panel, text="Démarrer le relais", command=lambda: start(False))
+    demo = ttk.Button(panel, text="Test iPad sans show", command=lambda: start(False, True))
+    demo.grid(row=9, column=0, columnspan=2, sticky="ew", padx=4, pady=6, ipady=6)
     for col, button in enumerate([check, run]):
         button.grid(row=6, column=col, padx=4, pady=12, ipady=7, sticky="ew")
 
@@ -121,7 +150,7 @@ def main(smoke=False):
             else:
                 busy = False
                 pin.config(text="—")
-                for widget in [bind, *entries, check, run]:
+                for widget in [bind, *entries, check, run, demo]:
                     widget.config(state="normal")
                 run.config(text="Démarrer le relais")
         if closing and not busy:
@@ -138,6 +167,11 @@ def main(smoke=False):
     refresh()
     if smoke:
         root.after(100, close)
+    elif "--simulate" in sys.argv:
+        index = sys.argv.index("--simulate")
+        if index + 1 < len(sys.argv):
+            bind.set(sys.argv[index + 1])
+        root.after(100, demo.invoke)
     root.mainloop()
 
 

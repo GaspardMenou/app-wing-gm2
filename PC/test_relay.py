@@ -6,6 +6,8 @@ from websockets.asyncio.server import serve
 
 from console import Bank, Console
 from relay import Relay, frame, receive
+from wing import advertisement, SERVICE
+from simulator import Simulator
 
 
 def playback(start, count, value=35):
@@ -108,6 +110,28 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
     def test_out_of_bank(self):
         with self.assertRaises(ValueError):
             Bank(0, 15, 15).decode(playback(0, 6))
+
+    def test_bonjour_has_no_credentials(self):
+        info = advertisement("192.168.10.8")
+        self.assertEqual(info.type, SERVICE)
+        self.assertEqual(info.parsed_addresses(), ["192.168.10.8"])
+        self.assertEqual(info.port, 9072)
+        self.assertEqual(info.properties, {})
+
+    async def test_simulator_moves_and_echoes_without_onpc(self):
+        console = Simulator(lambda message: None)
+        self.relay.factory = lambda: console
+        first = await self.begin()
+        self.assertEqual(first["strips"][0]["name"], "Auto PC")
+        self.send("arm", 1)
+        self.send("fader", 0, 1, 0.75)
+        for _ in range(4):
+            next_state = await self.snapshot()
+            if next_state["strips"][1]["level"] == .75:
+                break
+        self.assertEqual(next_state["strips"][1]["level"], .75)
+        self.assertNotEqual(first["strips"][0]["level"], next_state["strips"][0]["level"])
+        self.assertTrue(self.events.empty())
 
     def test_osc_vector(self):
         self.assertEqual(frame("/wing/fader", 0, 2, 0.5),

@@ -10,14 +10,14 @@ let package = Package(
             name: "Wing",
             targets: ["AppModule"],
             bundleIdentifier: "fr.gaspardmenou.wing",
-            displayVersion: "0.1",
-            bundleVersion: "1",
+            displayVersion: "0.2",
+            bundleVersion: "2",
             appIcon: .placeholder(icon: .tv),
             accentColor: .presetColor(.orange),
             supportedDeviceFamilies: [.pad],
             supportedInterfaceOrientations: [.landscapeLeft, .landscapeRight],
             capabilities: [
-                .localNetwork(purposeString: "Lire et piloter les exécuteurs de grandMA2 onPC sur le réseau de régie.", bonjourServiceTypes: [])
+                .localNetwork(purposeString: "Trouver le relais Wing et piloter grandMA2 sur le réseau de régie.", bonjourServiceTypes: ["_wing-gm2._tcp"])
             ]
         )
     ],

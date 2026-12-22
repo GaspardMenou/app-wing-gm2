@@ -148,9 +148,10 @@ class Relay:
                 await writer.drain()
                 return
             self.active = accepted = True
-            self.status("iPad connecté · ouverture de Web Remote…")
+            self.status("iPad connecté · ouverture de session…")
             async with self.factory() as console:
-                self.status("iPad et onPC connectés")
+                self.status("Simulation · iPad connecté" if getattr(console, "simulated", False)
+                            else "iPad et onPC connectés")
                 await Link(console).run(reader, writer)
         except (asyncio.IncompleteReadError, ConnectionResetError):
             if accepted:

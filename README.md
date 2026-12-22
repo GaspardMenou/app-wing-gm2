@@ -2,13 +2,19 @@
 
 Prototype du 22 décembre 2026. La tablette remplace une surface de commande à l’écran. Elle ne débloque aucun paramètre DMX et ne remplace pas le matériel MA pour les sorties. Les Wings USB restent reliées au PC.
 
+## Version 0.2 · Détection du PC
+
+Sur Windows, sélectionner la carte réseau de régie puis cliquer sur **Test iPad sans show**. Sur l’iPad, toucher **Démo**. Wing découvre les relais actifs sur le réseau local via Bonjour (`_wing-gm2._tcp`). Un relais unique est présélectionné. Si plusieurs apparaissent, choisir le PC par son nom. Vérifier le nom puis saisir le code à huit chiffres affiché sur ce PC. Aucun identifiant ne figure dans l’annonce.
+
+Le fader 1 « Auto PC » oscille et les autres faders renvoient les gestes vers le PC après activation. Ce test n’ouvre aucune connexion au show. Cliquer sur Arrêter avant de passer au relais réel. Si le réseau filtre le multicast ou si le relais est en version 0.1, activer **Saisir l’adresse IP**. Les deux appareils doivent pouvoir communiquer sur TCP 9072. Bonjour utilise UDP 5353. La découverte reste facultative.
+
 ## Premier essai
 
 1. Sur iPad, décompresser `Wing-iPad.zip` dans Fichiers et ouvrir le dossier `Wing.swiftpm` dans Swift Playgrounds ou sur Mac avec Xcode. Lancer en paysage, en plein écran, sur iPadOS 17 ou ultérieur. Il s’agit du projet source, sans signature ni IPA.
 2. En démo, passer de Command Wing à Fader Wing. Les six ou quinze faders se déplacent par glissement relatif. Le pavé compose une ligne locale. « Please » la valide, « Reset » efface la saisie. En démo, la commande reste affichée sans être exécutée.
 3. Sur un show de test hors exploitation, ouvrir grandMA2 onPC. Dans Setup → Console → Global Settings → Remotes, choisir Login Enabled. Utiliser un utilisateur de show dédié autorisé pour Web Remote. Vérifier son accès dans un navigateur sur le PC.
 4. Lancer `WingRelay.exe` sur Windows. Choisir l’adresse IPv4 de la carte reliée à l’iPad. Laisser 127.0.0.1 pour onPC sur le même PC. Entrer les identifiants du show sur le PC et cliquer sur « Tester la lecture ». Les six premières positions de la page 1 doivent apparaître. Un tiret indique un niveau indisponible.
-5. Démarrer le relais. Dans Wing, toucher le bouton réseau « Démo », entrer l’IP du relais et le code affiché puis autoriser le réseau local. Le port TCP 9072 doit être accessible depuis l’iPad. Un seul client à la fois. Ne pas exposer ce port à Internet. OSC et Web Remote circulent sans chiffrement, sur un réseau de régie privé et isolé.
+5. Démarrer le relais. Dans Wing, toucher le bouton réseau « Démo », autoriser le réseau local, sélectionner le PC puis saisir le code affiché. Un seul client à la fois. Ne pas exposer ce port à Internet. OSC et Web Remote circulent sans chiffrement, sur un réseau de régie privé et isolé.
 6. Rester en lecture seule. Choisir la même page et les mêmes exécuteurs que la Wing. Faire bouger un fader physique et vérifier le sens et la valeur sur l’iPad. La page est choisie sur la tablette indépendamment de la page physique. L’iPad suit la valeur remontée par onPC, pas la position mécanique si elle est découplée.
 7. Sur un exécuteur de test sans sortie de scène, activer les commandes. Vérifier un seul fader puis un bouton à maintien. Les étiquettes des trois boutons dépendent du show. Après un changement de banque, réactiver les commandes. Une commande envoyée ne garantit pas son exécution. Les confirmations MA et les encodeurs ne sont pas pris en charge.
 8. Arrêter le relais et remettre Remotes dans son état initial. Une rupture réseau déclenche une tentative de relâchement des boutons maintenus si onPC reste accessible. En cas de coupure du PC ou d’onPC, contrôler manuellement leur état.

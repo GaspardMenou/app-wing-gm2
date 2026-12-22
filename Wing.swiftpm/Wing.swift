@@ -1,4 +1,5 @@
 import SwiftUI
+import Network
 
 @main
 struct WingApp: App {
@@ -243,22 +244,95 @@ struct Keypad: View {
     }
 }
 
+@MainActor
+final class Discovery: ObservableObject {
+    @Published var services = [NWEndpoint]()
+    @Published var hint = "Recherche de WingRelay…"
+    private var browser: NWBrowser?
+
+    func start() {
+        stop()
+        let search = NWBrowser(for: .bonjour(type: "_wing-gm2._tcp", domain: "local."), using: .tcp)
+        browser = search
+        search.browseResultsChangedHandler = { [weak self, weak search] results, _ in
+            Task { @MainActor in
+                guard let self, let search, self.browser === search else { return }
+                self.services = results.map(\.endpoint).sorted { $0.relayName < $1.relayName }
+                self.hint = "Aucun relais trouvé. Vérifie le Wi-Fi et WingRelay."
+            }
+        }
+        search.stateUpdateHandler = { [weak self, weak search] state in
+            Task { @MainActor in
+                guard let self, let search, self.browser === search else { return }
+                switch state {
+                case .failed, .waiting:
+                    self.services = []
+                    self.hint = "Vérifie l’accès au réseau local dans Réglages."
+                default: break
+                }
+            }
+        }
+        search.start(queue: .main)
+    }
+
+    func stop() {
+        browser?.cancel()
+        browser = nil
+        services = []
+    }
+}
+
+extension NWEndpoint {
+    var relayName: String {
+        if case .service(let name, _, _, _) = self { return name }
+        return String(describing: self)
+    }
+}
+
 struct ConnectionSheet: View {
     @ObservedObject var desk: Desk
+    @StateObject private var discovery = Discovery()
+    @State private var selected: NWEndpoint?
+    @State private var manual = false
     @AppStorage("relay") private var ip = ""
     @State private var code = ""
     @Environment(\.dismiss) private var dismiss
+
+    private var target: NWEndpoint? {
+        if manual {
+            guard let address = IPv4Address(ip) else { return nil }
+            return .hostPort(host: .ipv4(address), port: 9072)
+        }
+        if let selected { return discovery.services.contains(selected) ? selected : nil }
+        return discovery.services.count == 1 ? discovery.services.first : nil
+    }
 
     var body: some View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("IPv4 du PC", text: $ip).keyboardType(.decimalPad)
+                    if !manual {
+                        if discovery.services.isEmpty { Text(discovery.hint).foregroundStyle(.secondary) }
+                        ForEach(discovery.services, id: \.self) { endpoint in
+                            Button {
+                                selected = endpoint
+                            } label: {
+                                HStack {
+                                    Label(endpoint.relayName, systemImage: "desktopcomputer")
+                                    Spacer()
+                                    if target == endpoint { Image(systemName: "checkmark.circle.fill") }
+                                }
+                            }
+                        }
+                    }
+                    Toggle("Saisir l’adresse IP", isOn: $manual)
+                    if manual { TextField("IPv4 du PC", text: $ip).keyboardType(.numbersAndPunctuation) }
                     SecureField("Code à 8 chiffres", text: $code).keyboardType(.numberPad)
                     Button("Se connecter en lecture seule") {
-                        desk.connect(host: ip, code: code)
+                        guard let target else { return }
+                        desk.connect(endpoint: target, code: code)
                         dismiss()
-                    }.disabled(code.count != 8 || ip.isEmpty)
+                    }.disabled(code.count != 8 || target == nil)
                 } header: { Text("Relais Windows") } footer: {
                     Text("Lance WingRelay sur le PC. Utilise uniquement un réseau de régie privé. Les échanges OSC ne sont pas chiffrés.")
                 }
@@ -270,6 +344,9 @@ struct ConnectionSheet: View {
                     Button("Passer en démo") { desk.simulate(); dismiss() }
                 }
             }.navigationTitle("Connexion")
+                .onAppear { discovery.start() }
+                .onDisappear { discovery.stop() }
+                .onChange(of: target) { _, _ in code = "" }
                 .toolbar { Button("Fermer") { dismiss() } }
         }
     }
