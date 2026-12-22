@@ -171,6 +171,43 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(state["encoders"][0]["value"], "49.60%")
         self.assertEqual(state["encoders"][1]["value"], "50.00%")
 
+    async def test_library_selection_changes_wheels(self):
+        self.relay.factory = lambda: Simulator(lambda text: None)
+        await self.begin()
+        self.send("group", "Position")
+        self.send("browse", "fixture", 0, 2)
+        state = await self.snapshot()
+        self.assertEqual(len(state["library"]["items"]), 24)
+        self.assertNotIn("action", state["library"]["items"][3])
+        self.send("arm", 1)
+        self.send("pick", "fixture", 0, 2, 3)  # fixed PAR in simulator
+        state = await self.snapshot()
+        self.assertTrue(state["library"]["items"][3]["selected"])
+        self.assertFalse(state["encoders"])
+        self.send("clearSelection")
+        self.send("browse", "effect", 0, 2)
+        self.send("number", "effect", 0, 2, 5)
+        self.assertEqual((await self.snapshot())["layer"], "EffectSpeed")
+        self.send("layer", "EffectPhase")
+        self.assertEqual((await self.snapshot())["layer"], "EffectPhase")
+        self.send("selectGroup", "Color")
+        state = await self.snapshot()
+        self.assertEqual(state["group"], "Color")
+        self.assertEqual(state["encoders"][0]["name"], "Red")
+        self.assertEqual(state["layer"], "Value")
+
+    async def test_invalid_or_locked_library_action_ignored(self):
+        await self.begin()
+        self.send("browse", "effect", 0, 2)
+        self.send("number", "effect", 0, 2, 5)
+        self.send("layer", "EffectSpeed")
+        self.send("arm", 1)
+        self.send("number", "fixture", 0, 2, 5)
+        self.send("number", "effect", 0, 2, -1)
+        self.send("layer", "Delete")
+        self.send("clearSelection")
+        self.assertEqual((await self.event())["command"], "ClearSelection")
+
     def test_bonjour_has_no_credentials(self):
         info = advertisement("192.168.10.8")
         self.assertEqual(info.type, SERVICE)

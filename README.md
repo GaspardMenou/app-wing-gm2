@@ -2,7 +2,17 @@
 
 Prototype du 22 décembre 2026. La tablette remplace une surface de commande à l’écran. Elle ne débloque aucun paramètre DMX et ne remplace pas le matériel MA pour les sorties. Les Wings USB restent reliées au PC.
 
-## Version 0.2 · Détection du PC
+## Version 0.3 · Sélections et encodeurs
+
+Utiliser le ZIP et le relais de la **même version**. Dans Connexion, le pavé intégré saisit le code et l’adresse IPv4 facultative sans clavier système. Le bouton Coller reste disponible. Sur Windows, la case Mémoriser utilise le Gestionnaire d’identifiants. Le code de jumelage change au redémarrage du relais.
+
+Depuis les deux surfaces, ouvrir **Sélection**. Les pages proposent 24 cases et un accès numérique. Les noms et les états dépendent des données du show. Les effets sont accessibles par numéro sur MA2, le client Web Remote local n’expose pas de grille d’effets. Les données de démonstration sont fictives. Les presets utilisent la catégorie active dans MA2 en lecture seule. Une fois les commandes activées, ouvrir une catégorie de presets sélectionne le type correspondant sur la console.
+
+Dans **Command Wing**, tourner le bord de chaque molette ou glisser verticalement au centre. Le mode Fin envoie la résolution fine de MA2. Le relais utilise les attributs des réponses presetTypes, en privilégiant la fonction sélectionnée, avec quatre attributs visibles. L’absence de Pan et Tilt est normale sur un PAR fixe en simulation. Le choix de Position, Dimmer, Color ou d’un autre type depuis l’iPad revient à la couche Value. Un effet choisi depuis la grille ou par numéro demande la couche EffectSpeed. Le menu voisin permet de choisir la phase, les niveaux bas et haut ou une autre [couche d’encodeur MA2](https://help.malighting.com/grandMA2/en/help/key_keyword_layer.html). Le nom de couche indique la demande de Wing, sans confirmation d’un changement externe de couche. Le moteur de démonstration n’émule pas les valeurs physiques des appareils.
+
+Pour le show, créer un utilisateur dédié dans Setup → User & Profiles Setup. Le compte Administrator intégré est refusé par Web Remote. Le droit Playback peut limiter l’accès au programmeur. Vérifier les droits nécessaires pour régler les attributs sur un show de test. Garder un réseau isolé.
+
+## Détection du PC
 
 Sur Windows, sélectionner la carte réseau de régie puis cliquer sur **Test iPad sans show**. Sur l’iPad, toucher **Démo**. Wing découvre les relais actifs sur le réseau local via Bonjour (`_wing-gm2._tcp`). Un relais unique est présélectionné. Si plusieurs apparaissent, choisir le PC par son nom. Vérifier le nom puis saisir le code à huit chiffres affiché sur ce PC. Aucun identifiant ne figure dans l’annonce.
 
@@ -27,7 +37,7 @@ Le fader 1 « Auto PC » oscille et les autres faders renvoient les gestes vers 
 
 ## Vérification au 22 décembre 2026
 
-Windows, onPC 3.9.63.6. Le serveur local a répondu à l’ouverture de session, puis refusé le compte de la configuration par défaut GM2 MCP. Remotes a été remis sur Login Disabled et la session −1 vérifiée. Aucune commande de jeu envoyée au show. Les retours réels, la commande matérielle et la compilation sur appareil Apple restent à valider. Les tests réseau utilisent un serveur MA simulé et un client OSC Python. Ils ne valident pas le code Swift.
+Le premier projet a démarré dans Swift Playground. Le fader 1 du simulateur Windows a bien bougé sur l’iPad. Le serveur local onPC 3.9.63.6 répond, mais l’authentification avec un compte dédié et les données de show restent à valider. Aucun essai de commande sur le show. Les nouvelles vues de la 0.3 doivent encore être compilées et essayées sur iPad. Les tests de protocole utilisent un serveur simulé.
 
 ## Développement sous Windows
 
@@ -36,7 +46,7 @@ Avec Python 3.13 et uv, depuis la racine du projet, exécuter au choix les comma
 ```powershell
 uv run --no-project --with-requirements PC/requirements.txt python PC/wing.py
 uv run --no-project --with-requirements PC/requirements.txt python -m unittest discover -s PC -v
-uv run --no-project --with-requirements PC/requirements.txt --with pyinstaller pyinstaller --onefile --windowed --name WingRelay --distpath Livrables --workpath .build PC/wing.py
+uv run --no-project --with-requirements PC/requirements.txt --with pyinstaller pyinstaller --collect-all zeroconf --onefile --windowed --name WingRelay --distpath Livrables --workpath .build PC/wing.py
 python -m zipfile -c Livrables/Wing-iPad.zip Wing.swiftpm
 ```
 
