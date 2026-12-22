@@ -40,9 +40,8 @@ struct Surface: View {
                         .id("\(desk.bank.page)-\(desk.bank.first)-\(desk.bank.count)-\(desk.armed)")
                         .disabled(!desk.armed)
                         if desk.bank.count == 6 {
-                            Keypad(desk: desk)
+                            CommandPanel(desk: desk)
                                 .frame(width: geo.size.width * 0.45)
-                                .disabled(!desk.armed)
                         }
                     }
                     navigation
