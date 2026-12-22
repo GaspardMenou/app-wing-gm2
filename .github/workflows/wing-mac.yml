@@ -1,0 +1,16 @@
+name: Wing Xcode
+on:
+  push:
+    branches: [main, feature/wing-windows]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ipad:
+    runs-on: macos-15
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash Support/mac.sh check
