@@ -153,7 +153,10 @@ class Console:
     async def __aenter__(self):
         if self.user.casefold() == "administrator":
             raise ValueError("Web Remote refuse Administrator. Utiliser un compte dédié.")
-        self.ws = await connect(self.url, open_timeout=4, close_timeout=1, proxy=None)
+        # MA2's browser client relies on application traffic. Playback reads
+        # already require a reply within two seconds, even without WS pongs.
+        self.ws = await connect(self.url, open_timeout=4, close_timeout=1, proxy=None,
+                                ping_interval=None)
         try:
             await asyncio.wait_for(self.ws.recv(), 3)  # server ready
             await self.send()
@@ -178,7 +181,14 @@ class Console:
         await self.send(requestType="playbacks", startIndex=[start], itemsCount=[end - start],
                         pageIndex=bank.page, itemsType=[2], view=2, execButtonViewMode=2,
                         buttonsViewMode=0, maxRequests=1)
-        return bank.decode(await self.response("playbacks"))
+        async with asyncio.timeout(2):
+            while True:
+                try:
+                    return bank.decode(await self.response("playbacks"))
+                except ValueError as exc:
+                    if str(exc) != "Page inattendue":
+                        raise
+                    # A late reply for the previous page must not end the session.
 
     async def wheels(self, group):
         self.preset_type = None

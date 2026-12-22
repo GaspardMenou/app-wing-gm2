@@ -88,6 +88,8 @@ class Link:
         self.armed = False
         self.using_keys = False
         self.assignment_receipt = None
+        self.control_epoch = 0
+        self.epoch_client = False
 
     async def cancel_line(self):
         if self.using_keys:
@@ -147,8 +149,13 @@ class Link:
                 return
         if not self.bank or asyncio.get_running_loop().time() > self.fresh_until or not self.strips:
             return
-        if address == "/wing/arm" and args == [1]:
-            self.armed = True
+        if address == "/wing/arm":
+            if args == [1] and not self.epoch_client and self.control_epoch == 0:
+                self.armed = True
+            elif (len(args) == 2 and all(type(arg) is int for arg in args)
+                  and args == [1, self.control_epoch]):
+                self.epoch_client = True
+                self.armed = True
             return
         if not self.armed:
             return
@@ -270,11 +277,11 @@ class Link:
                 # Associate only requests sent before this particular console read.
                 requested = self.requested
                 try:
-                    strips = await self.console.read(bank)
+                    strips = await asyncio.wait_for(self.console.read(bank), 2.2)
                 except TimeoutError:
                     # A dropped playback reply can recover without a new Web Remote login.
                     await self.release()
-                    strips = await self.console.read(bank)
+                    strips = await asyncio.wait_for(self.console.read(bank), 2.2)
                 group = self.group
                 revision = self.revision
                 now = asyncio.get_running_loop().time()
@@ -304,12 +311,13 @@ class Link:
                     if hasattr(self.console, "press"):
                         state.update(keyText=self.console.key_text, textRevision=self.console.text_revision)
                     state.update(group=self.group, encoders=self.encoders, followPresets=True,
+                                 controlEpoch=self.control_epoch,
                                  presetType=self.preset_type, directValues=True,
                                  assignVersion=1, assignmentReceipt=self.assignment_receipt,
                                  library=self.surface.snapshot(), layer=self.surface.layer,
                                  simulated=getattr(self.console, "simulated", False))
                     writer.write(frame("/wing/state", json.dumps(state, allow_nan=False)))
-                    await asyncio.wait_for(writer.drain(), 1)
+                    await asyncio.wait_for(writer.drain(), 5)
                     if self.monitor:
                         self.monitor(dict(state, armed=self.armed, requested=requested))
             await asyncio.sleep(0.06)
@@ -317,7 +325,25 @@ class Link:
     async def run(self, reader, writer):
         async def commands():
             while True:
-                await self.handle(*await asyncio.wait_for(receive(reader), 2))
+                # Keep any partial OSC frame intact across a short Wi-Fi gap.
+                message = asyncio.create_task(receive(reader))
+                try:
+                    done, _ = await asyncio.wait({message}, timeout=1.4)
+                    if not done:
+                        if self.epoch_client:
+                            self.armed = False
+                            self.control_epoch += 1
+                            await self.release()
+                            await self.cancel_line()
+                        # Old clients cannot acknowledge a new epoch. Preserve
+                        # their earlier timeout while armed.
+                        wait = .6 if self.armed else 6.6
+                        await asyncio.wait_for(message, wait)
+                    await self.handle(*message.result())
+                finally:
+                    if not message.done():
+                        message.cancel()
+                    await asyncio.gather(message, return_exceptions=True)
         tasks = [asyncio.create_task(commands()), asyncio.create_task(self.feedback(writer))]
         try:
             done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
@@ -339,9 +365,17 @@ class Relay:
         self.last_feedback = 0.0
         self.current_type = None
         self.changes = 0
+        self.sessions = 0
+        self.gaps = 0
+        self._epoch = 0
 
     def observe(self, data):
-        self.last_feedback = asyncio.get_running_loop().time()
+        now = asyncio.get_running_loop().time()
+        epoch = data.get("controlEpoch", 0)
+        if (self.last_feedback and now - self.last_feedback > .8) or epoch != self._epoch:
+            self.gaps += 1
+        self._epoch = epoch
+        self.last_feedback = now
         current = data.get("presetType")
         if current is not None and self.current_type not in (None, current):
             self.changes += 1
@@ -365,6 +399,8 @@ class Relay:
                 await writer.drain()
                 return
             self.active = accepted = True
+            self.sessions += 1
+            self._epoch = 0
             self.last_feedback = 0.0
             self.current_type, self.changes = None, 0
             self.status("iPad connecté · ouverture de session…")

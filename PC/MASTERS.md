@@ -14,3 +14,9 @@ Cette préversion Windows conserve la compatibilité avec les clients précéden
 Le message /wing/assign contient un numéro de requête croissant et une commande contrôlée par le relais. Une seule commande complète est acceptée pour un exécuteur de la banque courante avec données fraîches et commandes activées. Le champ assignmentReceipt indique si le relais a transmis cette commande au Web Remote. Cette information ne garantit pas son exécution sur le show. Contrôler le retour MA2 et les éventuelles confirmations sur la console. L’ouverture des menus internes de la console et le chargement de leur contenu ne sont pas fournis par ce protocole.
 
 Tests sur le Web Remote simulé, y compris les refus, doublons et dépassements de plage. Les affectations restent à valider sur un show de test hors exploitation.
+
+## Maintien de la liaison · alpha 3
+
+Le relais publie un numéro de reprise dans controlEpoch. Les clients compatibles le renvoient comme deuxième entier lors de l’activation. Après 1,4 seconde sans trame de leur part, Wing Relay libère les touches, suspend les écritures et change ce numéro. L’activation issue d’un ancien retour ne peut plus autoriser un geste retardé. Le relais conserve la lecture de la trame en cours jusqu’à huit secondes de silence au total. Les anciens clients actifs gardent leur délai de sécurité de deux secondes. Un diagnostic du Mac associé indique les nombres de sessions et de retards constatés sur le relais, sans contenu de show.
+
+Les lectures régulières de playback vérifient la réponse d’onPC. Une réponse de la mauvaise page est écartée. Une lecture expirée est retentée une fois sans nouvel envoi de commande utilisateur. Le contrôle de présence repose sur ces retours, sans imposer une réponse supplémentaire au ping WebSocket. Un arrêt d’onPC coupe toujours les possibilités de pilotage.

@@ -60,6 +60,8 @@ async def diagnostics(relay):
         result["feedback"] = "live" if relay.last_feedback > asyncio.get_running_loop().time() - .8 else "waiting"
         if result["feedback"] == "live" and hasattr(relay, "current_type"):
             result.update(presetSync=relay.current_type is not None, presetChanges=relay.changes)
+        if hasattr(relay, "sessions"):
+            result.update(sessions=relay.sessions, delays=relay.gaps)
         return result
     try:
         async with asyncio.timeout(5):

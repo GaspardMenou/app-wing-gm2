@@ -125,6 +125,41 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         self.writer.close()
         self.assertTrue((await self.event())["released"])
 
+    async def test_wifi_gap_preserves_session_and_rejects_delayed_commands(self):
+        state = await self.begin()
+        self.assertEqual(state["controlEpoch"], 0)
+        self.send("arm", 1, 0)
+        self.send("key", 0, 0, 0, 1)
+        self.assertTrue((await self.event())["pressed"])
+        late = frame("/wing/fader", 0, 1, .9)
+        self.writer.write(late[:7])
+        release = await asyncio.wait_for(self.events.get(), 2.5)
+        self.assertTrue(release["released"])
+        await asyncio.sleep(.8)  # Long enough to have killed the old TCP session.
+        self.writer.write(late[7:])
+        self.send("arm", 1, 0)
+        self.send("master", 0)
+        self.send("arm", 1)
+        self.send("press", "FULL")
+        async with asyncio.timeout(2):
+            while (await self.snapshot())["controlEpoch"] != 1:
+                pass
+        self.send("arm", 1, 1)
+        self.send("fader", 0, 1, .5)
+        self.assertEqual((await self.event())["faderValue"], 50)
+        self.assertEqual(self.relay.sessions, 1)
+        self.assertEqual(self.relay.gaps, 1)
+        self.assertTrue(self.events.empty())
+
+    async def test_skip_stale_page_without_renewing_session(self):
+        from unittest.mock import AsyncMock
+        console = Console("127.0.0.1", "test", "test")
+        console.ws = AsyncMock()
+        console.ws.recv.side_effect = [json.dumps(dict(playback(0, 6, 90), pageIndex=0)),
+                                       json.dumps(dict(playback(0, 6, 35), pageIndex=1))]
+        self.assertAlmostEqual((await console.read(Bank(1, 0, 6)))[0]["level"], .35)
+        self.assertEqual(console.ws.send.await_count, 1)
+
     async def test_bank_switch_releases_and_locks(self):
         await self.begin()
         self.send("arm", 1)
