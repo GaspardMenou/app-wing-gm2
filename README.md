@@ -45,7 +45,11 @@ Le fader 1 « Auto PC » oscille et les autres faders renvoient les gestes vers 
 
 ## Vérification au 22 décembre 2026
 
-Le premier projet a démarré dans Swift Playground. Le fader 1 du simulateur Windows a bien bougé sur l’iPad. Le serveur local onPC 3.9.63.6 répond, mais l’authentification avec un compte dédié et les données de show restent à valider. Aucun essai de commande sur le show. Les nouvelles vues de la 0.3 doivent encore être compilées et essayées sur iPad. Les tests de protocole utilisent un serveur simulé. Les 25 tests Windows incluent le jumelage sur la boucle locale, le retour de 15 faders et la déconnexion de la tablette simulée.
+Le premier projet a démarré dans Swift Playgrounds. Le fader 1 du simulateur Windows a bien bougé sur l’iPad. Le serveur local onPC 3.9.63.6 répond, mais l’authentification avec un compte dédié et les données de show restent à valider. Aucun essai de commande sur le show.
+
+La version 0.3 a été compilée pour iPad arm64 avec xtool 1.26 et le SDK iOS 27.1 sous Windows via WSL. L’archive IPA a été contrôlée hors appareil. L’authentification Apple a renvoyé -29004. La signature, l’installation USB et les essais sur iPad de ces nouvelles vues restent à faire. Le ZIP pour Swift Playgrounds est indépendant de cette signature.
+
+Les tests de protocole utilisent un serveur simulé. Les 25 tests Windows incluent le jumelage sur la boucle locale, le retour de 15 faders et la déconnexion de la tablette simulée.
 
 ## Développement sous Windows
 
