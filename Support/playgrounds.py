@@ -53,7 +53,7 @@ wing = kit["WingKit/Wing.swift"]
 start = wing.index("@main")
 end = wing.index("\n}", start) + 2
 kit["WingKit/Wing.swift"] = wing[:start] + wing[end:]
-write("Wing-iPad.zip", "Wing-050", {"Package.swift": package, "WingApp.swift": entry,
+write("Wing-iPad.zip", "Wing-051", {"Package.swift": package, "WingApp.swift": entry,
                                  "WingKit/WingRoot.swift": root, **kit})
 
 # Alternative for Playground versions that only import a single target.
@@ -64,4 +64,4 @@ for name, text in files.items():
     text = re.sub(r"^import [^\n]+\n", "", text, flags=re.M)
     text = re.sub(r"^private ", "", text, flags=re.M)
     combined += "\n// MARK: " + name + "\n" + text.strip() + "\n"
-write("Wing-Compact.zip", "Wing-050-Compact", {"Package.swift": manifest, "WingApp.swift": combined})
+write("Wing-Compact.zip", "Wing-051-Compact", {"Package.swift": manifest, "WingApp.swift": combined})

@@ -226,7 +226,7 @@ struct EncodingDesk: View {
                     key("Live\n15", x*1.28, y*1.5)
                     key("Page\n\(desk.bank.page+1)", x*1.28, y*1.5)
                     key("Réseau", x*1.28, y*1.5)
-                    key(desk.demo ? "Démo" : desk.ready ? "onPC" : "Hors ligne", x*1.28, y*1.5)
+                    key(desk.modeTitle, x*1.28, y*1.5)
                 }
                 .offset(x: x*8.22)
             }
@@ -253,9 +253,9 @@ struct EncodingDesk: View {
 
     private func key(_ title: String, _ w: CGFloat, _ h: CGFloat, panel: Bool = false) -> some View {
         let local = ["Activer","Lock","Tools","Setup","Help","Réseau","Masters","Live\n6","Live\n15",
-                     "List","Démo","onPC","Hors ligne","Page +","Page −","Esc","⌫"]
+                     "List","Démo","Simulation","onPC","Hors ligne","Page +","Page −","Esc","⌫"]
         let selected = panel ? library && title.lowercased() == desk.libraryKind :
-            title == "Activer" || title == "onPC" || title == "Démo" || desk.line.split(separator: " ").last.map(String.init) == title
+            title == "Activer" || (desk.ready && title == desk.modeTitle) || desk.line.split(separator: " ").last.map(String.init) == title
         let big = title == "Please" || title.first?.isNumber == true
         let unavailable = title == "B.O." && mapped == nil || title == "Activer" && !desk.ready
         let shown = title == "Assign" && ["Label", "Appearance"].contains(desk.line) ? desk.line : title
@@ -274,7 +274,7 @@ struct EncodingDesk: View {
         message = ""
         switch title {
         case "Tools", "Help": help = true
-        case "Setup", "Réseau", "Démo", "onPC", "Hors ligne": desk.lock(); settings()
+        case "Setup", "Réseau", "Démo", "Simulation", "onPC", "Hors ligne": desk.lock(); settings()
         case "Lock": desk.lock()
         case "Activer": desk.arm()
         case "Masters": showMaster = true

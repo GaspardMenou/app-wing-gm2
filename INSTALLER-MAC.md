@@ -29,13 +29,31 @@ Après le premier jumelage, `bash Support/mac.sh install` compile, signe, instal
 
 ## Accès limité au PC Windows
 
-L’application iPad et le relais se parlent sur le réseau de régie privé par Bonjour et TCP 9072. Le Mac n’est pas requis pendant l’utilisation. Une liaison séparée et facultative permet à l’agent du Mac de diagnostiquer et relancer l’écoute du relais.
+L’application iPad et le relais se parlent sur le réseau de régie privé par Bonjour et TCP 9072. Le Mac n’est pas requis pendant l’utilisation. Une liaison séparée et facultative permet à l’agent du Mac de diagnostiquer et relancer l’écoute du relais. Une option distincte autorise aussi la mise à jour.
 
 1. Sur Windows, lancer WingRelay 0.5, cocher **Accès Mac via Tailscale**, puis démarrer le relais. Avec le profil Windows déjà enregistré et sa carte disponible, `WingRelay.exe --onpc --mac` fait de même. Le PC et le Mac doivent utiliser [Tailscale](https://tailscale.com/docs/reference/tailscale-cli) avec le même compte. À la première activation, un seul Mac de ce compte doit être connu. Son identité est conservée localement dans `%LOCALAPPDATA%\WingRelay\mac-node.txt`. Un changement de Mac exige une nouvelle association sur le PC.
 2. Sur le Mac, ouvrir Tailscale et lancer `bash Support/mac.sh status`. Si plusieurs PC du même compte sont connectés, ajouter `--host NOM_DU_PC`. Avec l’iPad connecté, **live** indique des données fraîches et **waiting** un retour en attente. Sans iPad, le test ouvre une session de lecture de la première banque. **onpc** ou **simulation** indique le mode, **unavailable** un échec. Aucun code, mot de passe, nom de show ou niveau ne passe par ce diagnostic.
 3. Si nécessaire, `bash Support/mac.sh restart` relance l’écoute TCP de Wing et garde le code. L’opération est refusée dès qu’un client est connecté. Elle ne lance pas un EXE fermé et ne redémarre ni Windows ni grandMA2. Pour retirer l’accès, arrêter le relais, décocher la case puis le redémarrer.
 
 Le port 9073 écoute seulement sur l’IPv4 Tailscale du PC. L’application contrôle à chaque demande l’adresse et l’identité Tailscale du Mac associé. Si le test échoue, vérifier les deux appareils en ligne, la règle Tailscale et le pare-feu. Ne pas ouvrir 9073 à Internet. L’accès est accordé au Mac associé, donc aux processus qui y tournent.
+
+## Mettre à jour Wing Relay
+
+1. **Une fois sur Windows**, hors exploitation et iPad déconnecté, ferme Wing Relay 0.5 et télécharge [WingRelay.exe 0.5.1-alpha.1](https://github.com/GaspardMenou/app-wing-gm2/releases/download/v0.5.1-alpha.1/WingRelay.exe). Garde la 0.5 à part. Place le nouveau fichier dans un dossier personnel accessible en écriture et conserve le nom exact `WingRelay.exe`.
+2. Lance-le, coche **Accès Mac via Tailscale** puis **Mises à jour Wing depuis le Mac** et démarre en **Simulation**. Pour onPC, un profil mémorisé dans le coffre Windows et sa carte réseau sont nécessaires à la relance. Les options de lancement correspondantes sont `WingRelay.exe --onpc --mac --updates`. Après une fermeture manuelle, réactive les options au prochain lancement.
+3. Depuis le Mac, `bash Support/mac.sh status` doit indiquer la version et `"updates": true`. À la prochaine préversion publiée, déconnecte l’iPad et lance `bash Support/mac.sh update --tag TAG` en remplaçant `TAG` par son nom exact, par exemple `v0.5.1-alpha.2` si elle est publiée. Seules les versions strictement plus récentes au format `vX.Y.Z` ou `vX.Y.Z-alpha.N` sont admises.
+4. Le PC télécharge uniquement `WingRelay.exe` depuis une version publiée du [dépôt Wing](https://github.com/GaspardMenou/app-wing-gm2/releases). Il vérifie la taille, l’empreinte SHA-256 fournie par GitHub et la version annoncée par le test de démarrage. La vérification repose sur la confiance dans le dépôt et GitHub. Le binaire n’a pas de signature Authenticode. Aucun fichier, script ou chemin n’est reçu du Mac.
+5. Une connexion iPad, même en cours de jumelage, bloque le remplacement. Si l’iPad arrive pendant le téléchargement, la mise à jour est annulée. Après remplacement, le relais doit rouvrir les deux écoutes. En cas d’échec au démarrage, l’outil tente de restaurer la version précédente. Vérifie la version avec `status` avant tout nouvel essai. Après relance, saisis sur l’iPad le **nouveau code** indiqué sur Windows. La première connexion reste en lecture seule.
+
+Pour couper cette possibilité, arrête l’écoute, décoche **Mises à jour Wing depuis le Mac**, puis redémarre le relais. `restart` garde son rôle de relance de l’écoute à version et code inchangés.
+
+## Tester sans Xcode complet
+
+Avec les outils en ligne de commande Apple, Python 3.13 et uv, la commande suivante lance le client Swift et un simulateur Python temporaire sur la boucle locale du Mac. Elle vérifie les banques de 6 et 15 faders, un geste aller-retour, les touches, la sélection et la reprise verrouillée. Elle n’utilise ni le show ni l’iPad.
+
+```bash
+uv run --no-project --python 3.13 --with-requirements PC/requirements.txt python Tests/loopback.py
+```
 
 ## Vérifier la connexion
 

@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 action="${1:-check}"
-if [[ "$action" == status || "$action" == restart ]]; then
+if [[ "$action" == status || "$action" == restart || "$action" == update ]]; then
     shift
     exec python3 Support/pc.py "$action" "$@"
 fi
@@ -44,5 +44,5 @@ case "$action" in
         xcrun devicectl device install app --device "$device" "$app"
         xcrun devicectl device process launch --device "$device" --terminate-existing "$bundle"
         ;;
-    *) echo "bash Support/mac.sh [check|open|devices|install [UDID]|status|restart]" >&2; exit 2 ;;
+    *) echo "bash Support/mac.sh [check|open|devices|install [UDID]|status|restart|update --tag TAG]" >&2; exit 2 ;;
 esac

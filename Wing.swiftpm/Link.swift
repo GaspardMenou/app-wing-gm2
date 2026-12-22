@@ -166,6 +166,12 @@ final class Desk: ObservableObject {
     @Published private(set) var status = "Démo"
     @Published private(set) var canDisconnect = false
     @Published private(set) var demo = true
+    private var simulatedRelay: Bool?
+    var modeTitle: String {
+        if demo { return "Démo" }
+        guard ready else { return "Hors ligne" }
+        return simulatedRelay == true ? "Simulation" : "onPC"
+    }
     @Published private(set) var armed = true
     @Published var line = ""
     @Published var last = ""
@@ -315,6 +321,7 @@ final class Desk: ObservableObject {
         target = nil
         canDisconnect = false
         validated = false
+        simulatedRelay = nil
         suspended = false
         retrySeconds = 1
         browsing = false
@@ -376,12 +383,13 @@ final class Desk: ObservableObject {
     }
 
     func select(_ next: Bank) {
+        let demoControl = demo && armed
         disarm()
         bank = next
         line = ""
         if demo {
             strips = next.indices.map { simulated[next.page * 100 + $0] ?? Strip.demo($0) }
-            armed = true
+            armed = demoControl
         } else {
             strips = []
             if connected {
@@ -398,7 +406,7 @@ final class Desk: ObservableObject {
 
     func connect(endpoint: NWEndpoint, code: String) {
         close("Connexion…")
-        guard code.count == 8 else {
+        guard code.utf8.count == 8, code.utf8.allSatisfy({ (48...57).contains($0) }) else {
             status = "IP ou code invalide"
             return
         }
@@ -486,6 +494,10 @@ final class Desk: ObservableObject {
                    self.bank == Bank(page: state.page, first: state.first, count: state.count),
                    !state.strips.isEmpty,
                    state.strips.allSatisfy({ self.bank.indices.contains($0.id) && $0.keys.count == 3 }) {
+                    // A change of relay mode always needs fresh consent, even after sleep.
+                    let simulated = state.simulated == true
+                    if let previous = self.simulatedRelay, previous != simulated { self.lock() }
+                    self.simulatedRelay = simulated
                     self.validated = true
                     self.retrySeconds = 1
                     self.panelVersion = state.panelVersion ?? 0
@@ -495,7 +507,7 @@ final class Desk: ObservableObject {
                         if self.armed && !self.localEntry { self.reflect(state.keyText ?? "") }
                     }
                     if self.strips != state.strips { self.strips = state.strips }
-                    let status = state.simulated == true ? "Test réseau" : "En ligne"
+                    let status = simulated ? "Simulation" : "En ligne"
                     if self.status != status { self.status = status }
                     if let group = state.group, group != self.encoderGroup {
                         self.turns.removeAll()

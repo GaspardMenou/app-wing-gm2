@@ -10,6 +10,7 @@ from relay import Relay
 from simulator import Simulator
 from wing import serve
 from Support.pc import ask, resolve
+from updates import VERSION
 from relay import frame, receive
 import socket
 import threading
@@ -74,7 +75,8 @@ class AccessTests(unittest.IsolatedAsyncioTestCase):
                     w.close()
                     await w.wait_closed()
                     return json.loads(answer) if answer else None
-                self.assertEqual(await ask(b"status"), dict(wing="0.5", ipad=False, feedback="simulation", executors=6))
+                self.assertEqual(await ask(b"status"), dict(wing=VERSION, ipad=False, feedback="simulation", executors=6, updates=False))
+                self.assertEqual(await ask(b"update v99.0.0"), {"update": "disabled"})
                 self.assertIsNone(await ask(b"command"))
                 relay.active = True
                 self.assertEqual(await ask(b"restart"), {"restart":"busy"})
@@ -86,6 +88,34 @@ class AccessTests(unittest.IsolatedAsyncioTestCase):
                 auth.return_value = True
                 self.assertEqual(await ask(b"restart"), {"restart":"ok"})
                 restart.assert_awaited_once()
+
+    async def test_only_published_version_syntax_when_idle_and_paired(self):
+        local = "127.0.0.1"
+        relay = Relay("12345678", lambda: Simulator(lambda _: None), lambda _: None)
+        update = AsyncMock(return_value="starting")
+        with patch("mac_access.PORT", 0), patch("mac_access.authorized", return_value=True) as auth, \
+                patch("mac_access.configuration", return_value=(local, local, 1, "mac")):
+            async with await mac_access.listen(relay, AsyncMock(), update) as server:
+                port = server.sockets[0].getsockname()[1]
+
+                async def request(text):
+                    return await asyncio.to_thread(ask, local, local, text, port)
+
+                self.assertTrue((await request("status"))["updates"])
+                for bad in ["update", "update https://example.org", "update v99.0.0 extra", "update ../WingRelay.exe"]:
+                    with self.assertRaises(json.JSONDecodeError):
+                        await request(bad)
+                self.assertEqual(await request("update v" + VERSION), {"update": "current"})
+                auth.return_value = False
+                with self.assertRaises(json.JSONDecodeError):
+                    await request("update v99.0.0")
+                auth.return_value = True
+                relay.clients.add(1)
+                self.assertEqual(await request("update v99.0.0"), {"update": "busy"})
+                relay.clients.clear()
+                update.assert_not_awaited()
+                self.assertEqual(await request("update v99.0.0"), {"update": "starting"})
+                update.assert_awaited_once_with("v99.0.0")
 
     def test_peer_identity(self):
         with patch("mac_access.tailscale", return_value={"Node":{"User":1,"StableID":"mac"}}):

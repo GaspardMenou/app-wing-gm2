@@ -1,10 +1,14 @@
 import asyncio
 import ipaddress
+import os
+from pathlib import Path
 import secrets
+import shutil
 import socket
 import sys
 import threading
 import mac_access
+import updates
 from zeroconf import IPVersion, ServiceInfo
 from zeroconf.asyncio import AsyncZeroconf
 
@@ -28,23 +32,59 @@ def advertisement(host):
                        server=f"wing-{host.replace('.', '-')}.local.")
 
 
-async def serve(host, code, factory, status, stop, monitor=None, ready=None, mac=False):
+async def serve(host, code, factory, status, stop, monitor=None, ready=None, mac=False,
+                update_args=None, receipt=None):
     relay = Relay(code, factory, status, monitor)
-    server = await asyncio.start_server(relay.client, host, PORT)
+    switching = False
+    accepting = receipt is None
+
+    async def client(reader, writer):
+        if not accepting or switching or stop.is_set():
+            writer.close()
+            return
+        await relay.client(reader, writer)
+
+    server = await asyncio.start_server(client, host, PORT)
     maintenance = None
 
     async def restart():
         nonlocal server
-        if relay.active or relay.clients or stop.is_set():
+        if not accepting or switching or relay.active or relay.clients or stop.is_set():
             return False
         server.close()
         try:
-            server = await asyncio.start_server(relay.client, host, PORT)
+            server = await asyncio.start_server(client, host, PORT)
         except OSError:
             stop.set()
             return False
         status("Relais redémarré depuis le Mac · code inchangé")
         return True
+
+    async def update(tag):
+        nonlocal switching
+        if not accepting or switching or stop.is_set():
+            return "busy"
+        status(f"Vérification de Wing Relay {tag} sur GitHub…")
+        try:
+            folder, digest = await asyncio.to_thread(updates.prepare, tag, Path(sys.executable))
+        except Exception:
+            status("Mise à jour impossible. Vérifie la version GitHub et la connexion.")
+            return "failed"
+        # A client may have arrived during download or the smoke test.
+        if relay.active or relay.clients or stop.is_set():
+            shutil.rmtree(folder, ignore_errors=True)
+            status("Mise à jour annulée. Réessaie hors connexion iPad.")
+            return "busy"
+        try:
+            updates.launch(folder / updates.EXE, "--apply-update", digest, *update_args)
+        except OSError:
+            shutil.rmtree(folder, ignore_errors=True)
+            status("Démarrage de la mise à jour impossible.")
+            return "failed"
+        switching = True
+        server.close()
+        stop.set()
+        return "starting"
 
     async with server:
         mdns = None
@@ -57,10 +97,15 @@ async def serve(host, code, factory, status, stop, monitor=None, ready=None, mac
                 status(f"Bonjour indisponible · saisir {host} sur l’iPad")
             if mac:
                 try:
-                    maintenance = await mac_access.listen(relay, restart)
-                    status("Accès Mac actif · diagnostic et redémarrage par Tailscale")
+                    maintenance = await mac_access.listen(relay, restart, update if update_args else None)
+                    status("Accès Mac actif · diagnostic et relance" + (" · mises à jour autorisées" if update_args else ""))
                 except Exception:
                     status("Accès Mac indisponible · vérifier Tailscale et le Mac associé")
+                    if receipt:
+                        raise
+            if receipt:
+                await asyncio.to_thread(updates.confirm_startup, receipt)
+                accepting = True
             if ready:
                 ready()
             while not stop.is_set():
@@ -74,6 +119,7 @@ async def serve(host, code, factory, status, stop, monitor=None, ready=None, mac
             await server.wait_closed()
             if mdns is not None:
                 await mdns.async_close()
+    return switching
 
 
 async def probe(factory, status, monitor=None):
@@ -152,6 +198,8 @@ class Wing(QWidget):
         self.resize(990, 688)
         self.stop = threading.Event()
         self.busy = self.closing = False
+        self.receipt = None
+        self.switching = False
         self.saved = None
         self.vault = Vault()
         self.stale = QTimer(self, singleShot=True, interval=800)
@@ -163,7 +211,7 @@ class Wing(QWidget):
         icon.setPixmap(self.windowIcon().pixmap(38, 38))
         self.badge = label("", 13, GRAY, 600)
         layout.addLayout(row(icon, label("Wing Relay", 23, "#ffffff", 650),
-                             label("grandMA2 onPC    /    0.5", 13), None, self.badge))
+                             label(f"grandMA2 onPC    /    {updates.VERSION}", 13), None, self.badge))
         body = QHBoxLayout()
         body.setSpacing(16)
         layout.addLayout(body, 1)
@@ -208,6 +256,12 @@ class Wing(QWidget):
         self.mac = QCheckBox("Accès Mac via Tailscale")
         self.mac.setToolTip("Diagnostic et redémarrage hors connexion iPad. Un seul Mac du même compte.")
         left.addWidget(self.mac)
+        self.updates = QCheckBox("Mises à jour Wing depuis le Mac")
+        self.updates.setToolTip("Préversions GitHub incluses. Hors connexion iPad, avec profil mémorisé ou en simulation.")
+        self.updates.setVisible(updates.supported())
+        self.mac.toggled.connect(self.updates.setEnabled)
+        self.updates.setEnabled(False)
+        left.addWidget(self.updates)
         left.addStretch()
         left.addWidget(self.check)
         self.run = QPushButton()
@@ -301,6 +355,10 @@ class Wing(QWidget):
 
     def idle(self):
         self.busy = False
+        if self.switching or self.receipt:
+            QApplication.instance().quit()
+            return
+        self.updates.setEnabled(self.mac.isChecked())
         for w in [*self.credentials, self.show_mode, self.test_mode, self.bind, self.run, self.mac]:
             w.setEnabled(True)
         self.remember.setEnabled(self.vault.backend is not None)
@@ -322,6 +380,7 @@ class Wing(QWidget):
 
     def listening(self, code):
         if not self.stop.is_set():
+            self.receipt = None
             self.code.setText(code[:4]+" "+code[4:])
             demo = self.test_mode.isChecked()
             self.badge.setText("●   Simulation  ·  sans show" if demo else "●   Relais onPC actif")
@@ -375,6 +434,10 @@ class Wing(QWidget):
             self.note.setText("Vérifie les adresses IPv4 du PC et de grandMA2.")
             return
         user, password = ("", "") if demo else (self.user.text().strip(), self.password.text())
+        updating = self.mac.isChecked() and self.updates.isChecked() and updates.supported()
+        if updating and not demo and not self.remember.isChecked():
+            self.note.setText("Mémorise le profil pour la relance ou décoche les mises à jour.")
+            return
         if not demo and not (user and password):
             self.note.setText("Renseigne l’utilisateur dédié et son mot de passe.")
             return
@@ -396,7 +459,10 @@ class Wing(QWidget):
         self.action("Lecture…" if test else "Arrêter", True)
         self.run.setEnabled(not test)
         mac = self.mac.isChecked()
-        for w in [*self.credentials, self.show_mode, self.test_mode, self.bind, self.mac]:
+        update_args = None
+        if updating:
+            update_args = ["--mac", "--updates"] + (["--simulate", host] if demo else ["--onpc"])
+        for w in [*self.credentials, self.show_mode, self.test_mode, self.bind, self.mac, self.updates]:
             w.setEnabled(False)
         code = str(10000000 + secrets.randbelow(90000000))
 
@@ -410,8 +476,9 @@ class Wing(QWidget):
                 if test:
                     asyncio.run(probe(factory, status, self.telemetry.emit))
                 else:
-                    asyncio.run(serve(host, code, factory, status, self.stop,
-                                      self.telemetry.emit, lambda: self.ready.emit(code), mac))
+                    self.switching = asyncio.run(serve(
+                        host, code, factory, status, self.stop, self.telemetry.emit,
+                        lambda: self.ready.emit(code), mac, update_args, self.receipt))
                     status("Relais arrêté.")
             except ValueError as exc:
                 status(str(exc))
@@ -439,19 +506,33 @@ class Wing(QWidget):
 
 
 def main():
+    if sys.argv[1:2] == ["--apply-update"] and updates.supported():
+        return updates.apply(Path(sys.executable), sys.argv[2], sys.argv[3:])
+    if "--expect-version" in sys.argv and sys.argv[-1] != "v" + updates.VERSION:
+        return 2
     app = QApplication(sys.argv[:1])
     app.setStyle("Fusion")
     smoke, demo = "--smoke-test" in sys.argv, "--simulate" in sys.argv
     window = Wing(smoke, demo)
     window.mac.setChecked("--mac" in sys.argv)
+    window.updates.setChecked("--updates" in sys.argv and window.mac.isChecked())
+    if path := os.environ.pop("WING_STARTUP", None):
+        window.receipt = Path(path)
+        if not window.updates.isChecked() or (not demo and (not window.saved or window.saved.host != window.bind.currentText())):
+            return 2
+        QTimer.singleShot(45000, lambda: app.quit() if window.receipt else None)
     if smoke:
         # Also exercise a frozen CredRead without displaying any credentials.
         if "--check-vault" in sys.argv and not window.vault.load():
             return 2
         window.grab()
+        if window.receipt:
+            updates.confirm_startup(window.receipt)
         QTimer.singleShot(100, app.quit)
     else:
         window.show()
+        if "--rollback" in sys.argv:
+            window.setWindowTitle("Wing Relay · Version précédente restaurée")
         if demo:
             index = sys.argv.index("--simulate")
             if index + 1 < len(sys.argv):

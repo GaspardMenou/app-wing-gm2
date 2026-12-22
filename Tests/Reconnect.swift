@@ -1,5 +1,47 @@
 // Linux, from the project root (Swift 6):
 // { sed '/^import Network/d; /^import SwiftUI/d' Wing.swiftpm/Link.swift; cat Wing.swiftpm/Playback.swift Tests/Reconnect.swift; } | swiftc -frontend -interpret -
+#if LOOPBACK
+// Tests/loopback.py starts a fresh, isolated Python simulator on this Mac.
+@MainActor func checkLoopback() async throws {
+    let desk = Desk()
+    let port = NWEndpoint.Port(rawValue: UInt16(CommandLine.arguments[1])!)!
+    desk.connect(endpoint: .hostPort(host: .ipv4(.loopback), port: port), code: "12345678")
+    defer { desk.close() }
+
+    func waitFor(_ step: String, _ condition: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !condition() {
+            if ContinuousClock.now >= deadline { fatalError("Délai dépassé · " + step) }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
+    try await waitFor("banque initiale") { desk.ready && desk.strips.count == 6 }
+    assert(!desk.armed && desk.modeTitle == "Simulation")
+    desk.arm()
+    desk.move(1, to: 0.75)
+    try await waitFor("fader 2") { desk.strips[1].level == 0.75 }
+    desk.button(1, 0, down: true)
+    try await waitFor("appui") { desk.strips[1].keys[0].active }
+    desk.button(1, 0, down: false)
+    try await waitFor("relâchement") { !desk.strips[1].keys[0].active }
+    desk.browse("group", page: 0, category: 2)
+    try await waitFor("grille") { desk.libraryItems.count == 24 }
+    desk.pick(0)
+    try await waitFor("groupe sélectionné") { desk.libraryItems.first?.selected == true }
+    desk.endBrowsing()
+    desk.select(Bank(count: 15))
+    try await waitFor("Live 15") { desk.strips.count == 15 && desk.armed }
+    desk.lock()
+    desk.suspend()
+    desk.resume()
+    try await waitFor("reprise verrouillée") { desk.ready && desk.strips.count == 15 }
+    assert(!desk.armed)
+    print("Swift ↔ relais simulé · 6 et 15 faders, appui, sélection et reprise verrouillée OK")
+}
+
+try await checkLoopback()
+#else
 // Exercise the real Desk with a local, manually driven transport. Never open a socket.
 protocol ObservableObject {}
 @propertyWrapper struct Published<T> { var wrappedValue: T }
@@ -39,6 +81,13 @@ final class NWConnection {
     let wheel = #"{"id":0,"name":"Pan","token":"Pan","value":"20"}"#
     let snapshot = OSC.packet("state", [.s(#"{"page":0,"first":0,"count":6,"strips":[\#(strip)],"encoders":[\#(wheel)]}"#)])
     let desk = Desk()
+    assert(desk.modeTitle == "Démo")
+    desk.lock()
+    desk.select(Bank(count: 15))
+    assert(!desk.armed && desk.strips.count == 15)
+    desk.select(Bank())
+    desk.connect(endpoint: endpoint, code: "abcdefgh")
+    assert(!desk.canDisconnect && NWConnection.opened.isEmpty)
     desk.connect(endpoint: endpoint, code: code)
     await NWConnection.opened.last!.deliver(nil)
     assert(!desk.canDisconnect && !desk.connected)
@@ -46,7 +95,7 @@ final class NWConnection {
     desk.connect(endpoint: endpoint, code: code)
     let first = NWConnection.opened.last!
     await first.deliver(snapshot)
-    assert(desk.ready && !desk.armed)
+    assert(desk.ready && !desk.armed && desk.modeTitle == "onPC")
     desk.arm()
     desk.move(0, to: 0.9)
     desk.turn(0, steps: 3, fine: false)
@@ -126,7 +175,21 @@ final class NWConnection {
     }
     try await Task.sleep(for: .seconds(2))
     assert(NWConnection.opened.count == 8 && !desk.connected)
+    let simulated = OSC.packet("state", [.s(#"{"page":0,"first":0,"count":6,"strips":[\#(strip)],"simulated":true}"#)])
+    desk.connect(endpoint: endpoint, code: code)
+    await NWConnection.opened.last!.deliver(simulated)
+    assert(desk.modeTitle == "Simulation" && !desk.armed)
+    desk.arm()
+    desk.suspend()
+    assert(desk.modeTitle == "Hors ligne")
+    desk.resume()
+    let live = NWConnection.opened.last!
+    await live.deliver(panel)
+    assert(desk.modeTitle == "onPC" && !desk.armed)
+    assert(!live.sent.contains(OSC.packet("arm", [.i(1)])))
+    desk.close()
     print("Reconnexion, retour MA2, touches, suspension et verrouillage OK")
 }
 
 try await checkReconnect()
+#endif

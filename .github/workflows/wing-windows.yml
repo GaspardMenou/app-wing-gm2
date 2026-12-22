@@ -1,0 +1,27 @@
+name: Wing Relay Windows
+on:
+  push:
+    branches: [main, feature/wing-windows, feature/wing-relay-update]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  relay:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r PC/requirements.txt pyinstaller==6.22.3
+      - run: python -m unittest discover -s PC -v
+      - run: python -m PyInstaller --icon PC/Wing.ico --collect-all zeroconf --onefile --windowed --name WingRelay --distpath Livrables --workpath .build PC/wing.py
+      - run: python Tests/frozen.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WingRelay
+          path: Livrables/WingRelay.exe
+          if-no-files-found: error

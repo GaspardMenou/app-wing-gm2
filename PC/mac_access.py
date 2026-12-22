@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 
 from console import Bank
+from updates import TAG, VERSION, version
 
 PORT = 9073
 TAILNET = ipaddress.ip_network("100.64.0.0/10")
@@ -54,7 +55,7 @@ def authorized(source, owner, node_id):
 
 
 async def diagnostics(relay):
-    result = dict(wing="0.5", ipad=relay.active)
+    result = dict(wing=VERSION, ipad=relay.active)
     if relay.active:
         result["feedback"] = "live" if relay.last_feedback > asyncio.get_running_loop().time() - .8 else "waiting"
         return result
@@ -69,7 +70,7 @@ async def diagnostics(relay):
     return result
 
 
-async def listen(relay, restart):
+async def listen(relay, restart, update=None):
     bind, source, owner, node_id = await asyncio.to_thread(configuration)
     lock = asyncio.Lock()
 
@@ -79,12 +80,27 @@ async def listen(relay, restart):
                 return
             async with lock:
                 request = await asyncio.wait_for(reader.readline(), 2)
-                if request not in (b"WING1 status\n", b"WING1 restart\n"):
+                tag = None
+                if request.startswith(b"WING1 update ") and request.endswith(b"\n"):
+                    tag = request[len(b"WING1 update "):-1].decode("ascii")
+                    if not TAG.fullmatch(tag):
+                        return
+                elif request not in (b"WING1 status\n", b"WING1 restart\n"):
                     return
                 if not await asyncio.to_thread(authorized, source, owner, node_id):
                     return
                 if request == b"WING1 status\n":
                     result = await diagnostics(relay)
+                    result["updates"] = update is not None
+                elif tag:
+                    if not update:
+                        result = {"update": "disabled"}
+                    elif version(tag) <= version("v" + VERSION):
+                        result = {"update": "current"}
+                    elif relay.active or relay.clients:
+                        result = {"update": "busy"}
+                    else:
+                        result = {"update": await update(tag)}
                 elif relay.active or relay.clients:
                     result = {"restart": "busy"}
                 else:
