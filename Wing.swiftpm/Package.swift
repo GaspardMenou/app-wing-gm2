@@ -10,9 +10,9 @@ let package = Package(
             name: "Wing",
             targets: ["AppModule"],
             bundleIdentifier: "fr.gaspardmenou.wing",
-            displayVersion: "0.5.1",
-            bundleVersion: "8",
-            appIcon: .placeholder(icon: .tv),
+            displayVersion: "0.5.2",
+            bundleVersion: "9",
+            appIcon: .asset("AppIcon"),
             accentColor: .presetColor(.orange),
             supportedDeviceFamilies: [.pad],
             supportedInterfaceOrientations: [.landscapeLeft, .landscapeRight],
@@ -21,5 +21,5 @@ let package = Package(
             ]
         )
     ],
-    targets: [.executableTarget(name: "AppModule", path: ".")]
+    targets: [.executableTarget(name: "AppModule", path: ".", resources: [.process("Assets.xcassets")])]
 )

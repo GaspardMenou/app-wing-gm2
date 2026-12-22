@@ -2,9 +2,9 @@ import SwiftUI
 
 struct MAEncoders: View {
     @ObservedObject var desk: Desk
-    @State private var fine = false
-    private let groups = ["Dimmer", "Position", "Gobo", "Color", "Beam",
-                          "Focus", "Control", "Shapers", "Video"]
+    private var fine: Bool { desk.fine }
+    @State private var editing: EncoderState?
+    private let groups = Array(Desk.categories.dropFirst())
     private let layers = ["Value", "Fade", "Delay", "EffectSpeed", "EffectLow", "EffectHigh",
                           "EffectPhase", "EffectForm", "EffectSpeedgroup", "EffectWidth",
                           "EffectFade", "EffectDelay", "EffectAttack", "EffectDecay", "EffectID"]
@@ -38,8 +38,8 @@ struct MAEncoders: View {
                         ForEach(layers.prefix(7), id: \.self) { layer in
                             layerKey(layer)
                         }
-                        Button { fine.toggle() } label: {
-                            keyFace(fine ? "Fin" : "×1", active: fine)
+                        Button { desk.fine.toggle() } label: {
+                            keyFace(fine ? "Fin\n÷5" : "Fin", active: fine)
                         }
                         .accessibilityLabel("Réglage fin")
                         .accessibilityValue(fine ? "Activé" : "Désactivé")
@@ -48,7 +48,8 @@ struct MAEncoders: View {
                     HStack(spacing: gap) {
                         ForEach(0..<4, id: \.self) { slot in
                             let item = desk.encoders.indices.contains(slot) ? desk.encoders[slot] : nil
-                            MAWheel(item: item, labelHeight: max(28, h * 0.16), gap: gap) { delta in
+                            MAWheel(item: item, fine: fine, labelHeight: max(40, h * 0.2), gap: gap,
+                                    editable: editable, edit: { editing = item }) { delta in
                                 if let item { desk.turn(item.id, steps: delta, fine: fine) }
                             }
                             .id("\(slot):\(item?.token ?? ""):\(desk.encoderGroup):\(desk.layer):\(fine):\(writable)")
@@ -63,11 +64,25 @@ struct MAEncoders: View {
             .buttonStyle(.plain)
         }
         .background(Color(white: 25.0 / 255))
+        .popover(item: $editing) { item in
+            let group = desk.encoderGroup
+            ValuePad(title: item.name, hint: group == "Dimmer" ? "Valeur de 0 à 100 %" : "Valeur dans l’unité MA2 · " + item.value,
+                     signed: group != "Dimmer", accepts: { item.accepts($0, group: group) }) { number in
+                desk.setValue(number, for: item.token, group: group)
+            }
+        }
+        .onChange(of: desk.encoders.map(\.token)) { _, _ in editing = nil }
+        .onChange(of: desk.encoderGroup) { _, _ in editing = nil }
+        .onChange(of: editable) { _, allowed in if !allowed { editing = nil } }
+    }
+
+    private var editable: Bool {
+        writable && desk.directValues && desk.line.isEmpty && (desk.layer == "Value" || desk.layer == "Suivi MA")
     }
 
     private func groupKey(_ index: Int, size: CGFloat) -> some View {
         let name = groups[index]
-        let active = desk.encoderGroup == name
+        let active = desk.followPresets ? desk.presetType == index + 1 : desk.encoderGroup == name
         let outline = RoundedRectangle(cornerRadius: 4)
         return Button {
             desk.selectEncoderGroup(name)
@@ -137,7 +152,10 @@ struct MAEncoders: View {
 
 private struct MAWheel: View {
     let item: EncoderState?
+    let fine: Bool
     let labelHeight, gap: CGFloat
+    let editable: Bool
+    let edit: () -> Void
     let turn: (Int) -> Void
     static let gold = Color(red: 0.91, green: 0.69, blue: 0.01)
     @Environment(\.isEnabled) private var enabled
@@ -165,6 +183,13 @@ private struct MAWheel: View {
             .frame(height: labelHeight)
             .clipShape(RoundedRectangle(cornerRadius: 4))
             .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Self.gold, lineWidth: 1))
+            .overlay(alignment: .trailing) {
+                if editable && item != nil {
+                    Image(systemName: "pencil").font(.caption2).foregroundStyle(Self.gold).padding(.trailing, 4)
+                }
+            }
+            .contentShape(Rectangle())
+            .onTapGesture { if enabled && editable { edit() } }
             GeometryReader { geo in
                 let size = min(geo.size.width, geo.size.height)
                 face(size)
@@ -181,6 +206,7 @@ private struct MAWheel: View {
         .accessibilityLabel(item?.name ?? "")
         .accessibilityValue(item?.value ?? "")
         .accessibilityHint("Glissez verticalement au centre ou tournez la couronne.")
+        .accessibilityAction(named: "Saisir une valeur") { if enabled && editable { edit() } }
         .accessibilityAdjustableAction { direction in
             guard enabled else { return }
             switch direction {
@@ -238,12 +264,12 @@ private struct MAWheel: View {
                 if previous == nil { vertical = hypot(a.dx, a.dy) < radius * 0.54 }
                 previous = new
                 if vertical {
-                    fraction += Double(old.y - new.y) / 3
+                    fraction += EncoderState.steps(Double(old.y - new.y) / 3, fine: fine)
                 } else {
                     guard min(hypot(a.dx, a.dy), hypot(b.dx, b.dy)) > radius * 0.24 else { return }
                     let angle = atan2(a.dx * b.dy - a.dy * b.dx, a.dx * b.dx + a.dy * b.dy)
                     guard abs(angle) < .pi / 2 else { return }
-                    fraction += Double(angle) * 50 / .pi
+                    fraction += EncoderState.steps(Double(angle) * 50 / .pi, fine: fine)
                 }
                 let steps = Int(fraction)
                 if steps != 0 {

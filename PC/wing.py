@@ -248,7 +248,7 @@ class Wing(QWidget):
         self.credentials.extend([self.remember, self.check])
         left.addWidget(self.remember)
         self.guide = label("Test sans show", 19, GOLD, 600)
-        self.help = label("1    Démarre la simulation.\n\n2    Sur l’iPad, touche Démo, choisis ce PC et saisis le code.\n\n3    Le fader 1 oscille tout seul. Active les commandes sur l’iPad et bouge le fader 2 pour vérifier le retour.", 14, "#c8d2df")
+        self.help = label("1    Démarre la simulation.\n\n2    Sur l’iPad, ouvre Wing, choisis ce PC et saisis le code.\n\n3    Le fader 1 oscille tout seul. Active les commandes sur l’iPad et bouge le fader 2 pour vérifier le retour.", 14, "#c8d2df")
         self.help.setWordWrap(True)
         left.addSpacing(5)
         left.addWidget(self.guide)

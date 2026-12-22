@@ -14,11 +14,14 @@ files = {p.name: p.read_text(encoding="utf-8") for p in sorted(source.glob("*.sw
 def write(name, folder, contents):
     path = output / name
     with ZipFile(path, "w", compression=ZIP_DEFLATED) as z:
+        for asset in (source / "Assets.xcassets").rglob("*"):
+            if asset.suffix in (".png", ".json"):
+                z.write(asset, f"{folder}.swiftpm/{asset.relative_to(source).as_posix()}")
         for filename, code in contents.items():
             z.writestr(f"{folder}.swiftpm/{filename}", code)
     with ZipFile(path) as z:
         assert z.testzip() is None
-        assert sum(z.read(n).count(b"@main") for n in z.namelist()) == 1
+        assert sum(z.read(n).count(b"@main") for n in z.namelist() if n.endswith(".swift")) == 1
     print(path)
 
 
@@ -43,8 +46,8 @@ public struct WingRoot: View {
     }
 }
 """
-target = '.executableTarget(name: "AppModule", path: ".")'
-replacement = """.executableTarget(name: "AppModule", dependencies: ["WingKit"], path: ".", exclude: ["WingKit"]),
+target = '.executableTarget(name: "AppModule", path: ".", resources: [.process("Assets.xcassets")])'
+replacement = """.executableTarget(name: "AppModule", dependencies: ["WingKit"], path: ".", exclude: ["WingKit"], resources: [.process("Assets.xcassets")]),
               .target(name: "WingKit", path: "WingKit")"""
 assert manifest.count(target) == 1
 package = manifest.replace(target, replacement)
@@ -53,7 +56,7 @@ wing = kit["WingKit/Wing.swift"]
 start = wing.index("@main")
 end = wing.index("\n}", start) + 2
 kit["WingKit/Wing.swift"] = wing[:start] + wing[end:]
-write("Wing-iPad.zip", "Wing-051", {"Package.swift": package, "WingApp.swift": entry,
+write("Wing-iPad.zip", "Wing-052", {"Package.swift": package, "WingApp.swift": entry,
                                  "WingKit/WingRoot.swift": root, **kit})
 
 # Alternative for Playground versions that only import a single target.
@@ -64,4 +67,4 @@ for name, text in files.items():
     text = re.sub(r"^import [^\n]+\n", "", text, flags=re.M)
     text = re.sub(r"^private ", "", text, flags=re.M)
     combined += "\n// MARK: " + name + "\n" + text.strip() + "\n"
-write("Wing-Compact.zip", "Wing-051-Compact", {"Package.swift": manifest, "WingApp.swift": combined})
+write("Wing-Compact.zip", "Wing-052-Compact", {"Package.swift": manifest, "WingApp.swift": combined})

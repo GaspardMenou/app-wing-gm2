@@ -6,9 +6,10 @@ struct LibraryView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var numberPad = false
 
-    private let categories = ["All", "Dimmer", "Position", "Gobo", "Color",
-                              "Beam", "Focus", "Control", "Shapers", "Video"]
-    private var writable: Bool { desk.armed && desk.ready }
+    private let categories = Desk.categories
+    private var writable: Bool {
+        desk.armed && desk.ready && (desk.libraryKind != "preset" || !desk.followPresets || desk.presetType != nil)
+    }
 
     var body: some View {
         VStack(spacing: 10) {
@@ -31,7 +32,7 @@ struct LibraryView: View {
                     Menu {
                         ForEach(categories.indices, id: \.self) { category in
                             Button {
-                                desk.browse("preset", page: 0, category: category)
+                                desk.choosePresetType(category)
                             } label: {
                                 if category == desk.libraryCategory {
                                     Label(categories[category], systemImage: "checkmark")
@@ -41,9 +42,10 @@ struct LibraryView: View {
                             }
                         }
                     } label: {
-                        Label(categoryTitle, systemImage: "chevron.down")
+                        Label(categoryTitle, systemImage: desk.armed ? "chevron.down" : "lock")
                             .frame(minHeight: 44)
                     }
+                    .disabled(!desk.armed || !desk.ready)
                 } else {
                     Text(target == nil ? "Sélection" : desk.line).font(.headline).lineLimit(1)
                 }
@@ -115,6 +117,7 @@ struct LibraryView: View {
         .onChange(of: writable) { _, allowed in
             if !allowed { numberPad = false }
         }
+        .onChange(of: desk.libraryCategory) { _, _ in numberPad = false }
     }
 
     private func choose(number: String, slot: Int? = nil) {
@@ -128,6 +131,7 @@ struct LibraryView: View {
     }
 
     private var categoryTitle: String {
+        if desk.followPresets && desk.presetType == nil { return "En attente de MA2" }
         let category = desk.libraryCategory
         guard categories.indices.contains(category) else { return "Catégorie" }
         return "\(category) · \(categories[category])"

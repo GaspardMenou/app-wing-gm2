@@ -13,6 +13,7 @@
 		A00000000000000000000014 /* LibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000024 /* LibraryView.swift */; };
 		A00000000000000000000015 /* MAEncoders.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000025 /* MAEncoders.swift */; };
 		A00000000000000000000016 /* EncodingDesk.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000026 /* EncodingDesk.swift */; };
+		A00000000000000000000017 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A0000000000000000000002A /* Assets.xcassets */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -26,6 +27,7 @@
 		A00000000000000000000027 /* Wing.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Wing.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A00000000000000000000028 /* Wing-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "Support/Wing-Info.plist"; sourceTree = "<group>"; };
 		A00000000000000000000029 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = "Support/Signing.xcconfig"; sourceTree = "<group>"; };
+		A0000000000000000000002A /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -58,6 +60,7 @@
 				A00000000000000000000024 /* LibraryView.swift */,
 				A00000000000000000000025 /* MAEncoders.swift */,
 				A00000000000000000000026 /* EncodingDesk.swift */,
+				A0000000000000000000002A /* Assets.xcassets */,
 			);
 			path = Wing.swiftpm;
 			sourceTree = "<group>";
@@ -119,7 +122,7 @@
 		A00000000000000000000009 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
-			files = ();
+			files = (A00000000000000000000017 /* Assets.xcassets in Resources */,);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
@@ -177,14 +180,15 @@
 			buildSettings = {
 				"ARCHS[sdk=iphoneos*]" = arm64;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 8;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CURRENT_PROJECT_VERSION = 9;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Support/Wing-Info.plist";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UIRequiresFullScreen = YES;
 				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks",);
-				MARKETING_VERSION = 0.5.1;
+				MARKETING_VERSION = 0.5.2;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
@@ -198,14 +202,15 @@
 			buildSettings = {
 				"ARCHS[sdk=iphoneos*]" = arm64;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 8;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CURRENT_PROJECT_VERSION = 9;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Support/Wing-Info.plist";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UIRequiresFullScreen = YES;
 				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks",);
-				MARKETING_VERSION = 0.5.1;
+				MARKETING_VERSION = 0.5.2;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;

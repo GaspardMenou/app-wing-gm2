@@ -4,7 +4,7 @@ import unittest
 
 from websockets.asyncio.server import serve
 
-from console import Bank, Console, decode_encoders
+from console import Bank, Console, TYPES, decode_encoders
 from relay import Relay, frame, receive
 from wing import advertisement, SERVICE
 from simulator import Simulator
@@ -21,6 +21,9 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.events = asyncio.Queue()
         self.value = 35
+        self.active_type = 2
+        self.no_marker = False
+        self.drop_types = 0
         self.requests = []
         self.ma = await serve(self.onpc, "127.0.0.1", 0)
         port = self.ma.sockets[0].getsockname()[1]
@@ -55,9 +58,20 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
                 self.requests.append(data)
                 await ws.send(json.dumps(playback(data["startIndex"][0], data["itemsCount"][0], self.value)))
             elif kind == "presetTypes":
+                if self.drop_types:
+                    self.drop_types -= 1
+                    continue
+                name = TYPES[self.active_type]
+                attrs = [dict(n="PAN", np="Pan", t="30°"), dict(n="TILT", np="Tilt", t="12°")]
+                if self.active_type != 2:
+                    attrs = [dict(n=name.upper(), np=name, t=0)]
                 await ws.send(json.dumps(dict(responseType="presetTypes", type="full",
-                    pre=[dict(np="Position", fea=[dict(att=[dict(n="PAN", np="Pan", t="30°"),
-                                                           dict(n="TILT", np="Tilt", t="12°")])])])))
+                    pre=[dict(np="Inactive", s="0"), dict(n=" " + name.lower(), s=not self.no_marker,
+                                                          fea=[dict(att=attrs)])])))
+            elif kind == "pool":
+                await ws.send(json.dumps(dict(responseType="pool", pool="preset",
+                                              itemsOffset=data["itemsOffset"], presetType=self.active_type,
+                                              data=[dict(t=TYPES[self.active_type], selected=True)])))
             elif kind != "close":
                 await self.events.put(data)
 
@@ -272,6 +286,70 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
                 break
         self.assertEqual(state["encoders"][0]["value"], "49.60%")
         self.assertEqual(state["encoders"][1]["value"], "50.00%")
+
+    async def test_follow_no_echo_after_timeout_or_external_change(self):
+        await self.begin()
+        self.drop_types = 1
+        self.send("group", "Position")
+        self.send("follow", 0)
+        self.send("selectPreset", 4)  # locked
+        self.assertIsNone((await self.snapshot())["presetType"])
+        for index in (2, 4, 5, 6):
+            self.no_marker = index == 5
+            self.active_type = index
+            self.send("ping")
+            async with asyncio.timeout(2):
+                while True:
+                    state = await self.snapshot()
+                    if state["presetType"] == index and state["library"]:
+                        break
+            self.assertTrue(state["followPresets"])
+            self.assertEqual(state["group"], TYPES[index])
+            self.assertEqual(state["library"]["category"], index)
+            self.assertEqual(state["library"]["items"][0]["number"], f"{index}.1")
+            if index != 2:
+                self.assertEqual(state["encoders"][0]["value"], "0")
+            self.assertTrue(self.events.empty())
+            self.send("arm", 1)
+        self.assertEqual(self.relay.changes, 3)
+        self.send("pick", "preset", 0, 4, 0)  # stale
+        self.send("selectPreset", 10)
+        self.send("selectPreset", 2)
+        self.assertEqual((await self.event())["command"], "PT 2")
+        self.assertEqual((await self.event())["command"], "Layer Value")
+
+    async def test_master_values_assignments_and_locked_traffic(self):
+        await self.begin()
+        self.send("group", "Position")
+        state = await self.snapshot()
+        self.assertTrue(state["directValues"])
+        self.send("master", 98)
+        self.send("value", "Position", "PAN", "2")
+        self.send("arm", 1)
+        for value in (101, -1, "90", 0.5):
+            self.send("master", value)
+        self.send("master", 63)
+        self.assertEqual((await self.event())["command"], "SpecialMaster 2.1 At 63")
+        for value in ("30; Off", "NaN", "1e3", "65536", "1.1234", 5):
+            self.send("value", "Position", "PAN", value)
+        self.send("value", "Color", "PAN", "2")
+        self.send("value", "Position", "BAD", "2")
+        self.send("value", "Position", "PAN", "-30.125")
+        self.assertEqual((await self.event())["command"], 'Attribute "PAN" At -30.125')
+        for bad in ("Assign Go ExecButton4 1.1", "Assign Rate Fader 2.1", "Assign Go ExecButton1 1.7",
+                    "Assign Off Fader 1.1", "Assign Go ExecButton1 1.1; Off"):
+            self.send("program", bad)
+        for valid in ("Assign Off ExecButton3 1.1", "Assign Master Fader 1.2", "Assign Sequence 9 At Executor 1.3"):
+            self.send("program", valid)
+            self.assertEqual((await self.event())["command"], valid)
+        self.active_type = 1
+        async with asyncio.timeout(1):
+            while (await self.snapshot())["presetType"] != 1:
+                pass
+        self.send("value", "Dimmer", "DIMMER", "101")
+        self.send("value", "Dimmer", "DIMMER", "-10")
+        self.send("value", "Dimmer", "DIMMER", "35.5")
+        self.assertEqual((await self.event())["command"], 'Attribute "DIMMER" At 35.5')
 
     async def test_library_selection_changes_wheels(self):
         self.relay.factory = lambda: Simulator(lambda text: None)

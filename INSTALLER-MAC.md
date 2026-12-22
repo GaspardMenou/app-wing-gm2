@@ -39,9 +39,9 @@ Le port 9073 écoute seulement sur l’IPv4 Tailscale du PC. L’application con
 
 ## Mettre à jour Wing Relay
 
-1. **Une fois sur Windows**, hors exploitation et iPad déconnecté, ferme Wing Relay 0.5 et télécharge [WingRelay.exe 0.5.1-alpha.1](https://github.com/GaspardMenou/app-wing-gm2/releases/download/v0.5.1-alpha.1/WingRelay.exe). Garde la 0.5 à part. Place le nouveau fichier dans un dossier personnel accessible en écriture et conserve le nom exact `WingRelay.exe`.
+1. **Une fois sur Windows**, hors exploitation et iPad déconnecté, ferme Wing Relay 0.5 et télécharge [WingRelay.exe 0.5.2-alpha.1](https://github.com/GaspardMenou/app-wing-gm2/releases/download/v0.5.2-alpha.1/WingRelay.exe). Garde la 0.5 à part. Place le nouveau fichier dans un dossier personnel accessible en écriture et conserve le nom exact `WingRelay.exe`.
 2. Lance-le, coche **Accès Mac via Tailscale** puis **Mises à jour Wing depuis le Mac** et démarre en **Simulation**. Pour onPC, un profil mémorisé dans le coffre Windows et sa carte réseau sont nécessaires à la relance. Les options de lancement correspondantes sont `WingRelay.exe --onpc --mac --updates`. Après une fermeture manuelle, réactive les options au prochain lancement.
-3. Depuis le Mac, `bash Support/mac.sh status` doit indiquer la version et `"updates": true`. À la prochaine préversion publiée, déconnecte l’iPad et lance `bash Support/mac.sh update --tag TAG` en remplaçant `TAG` par son nom exact, par exemple `v0.5.1-alpha.2` si elle est publiée. Seules les versions strictement plus récentes au format `vX.Y.Z` ou `vX.Y.Z-alpha.N` sont admises.
+3. Depuis le Mac, `bash Support/mac.sh status` doit indiquer la version et `"updates": true`. À la prochaine préversion publiée, déconnecte l’iPad et lance `bash Support/mac.sh update --tag TAG` en remplaçant `TAG` par son nom exact, par exemple `v0.5.2-alpha.2` si elle est publiée. Seules les versions strictement plus récentes au format `vX.Y.Z` ou `vX.Y.Z-alpha.N` sont admises.
 4. Le PC télécharge uniquement `WingRelay.exe` depuis une version publiée du [dépôt Wing](https://github.com/GaspardMenou/app-wing-gm2/releases). Il vérifie la taille, l’empreinte SHA-256 fournie par GitHub et la version annoncée par le test de démarrage. La vérification repose sur la confiance dans le dépôt et GitHub. Le binaire n’a pas de signature Authenticode. Aucun fichier, script ou chemin n’est reçu du Mac.
 5. Une connexion iPad, même en cours de jumelage, bloque le remplacement. Si l’iPad arrive pendant le téléchargement, la mise à jour est annulée. Après remplacement, le relais doit rouvrir les deux écoutes. En cas d’échec au démarrage, l’outil tente de restaurer la version précédente. Vérifie la version avec `status` avant tout nouvel essai. Après relance, saisis sur l’iPad le **nouveau code** indiqué sur Windows. La première connexion reste en lecture seule.
 
@@ -49,7 +49,7 @@ Pour couper cette possibilité, arrête l’écoute, décoche **Mises à jour Wi
 
 ## Tester sans Xcode complet
 
-Avec les outils en ligne de commande Apple, Python 3.13 et uv, la commande suivante lance le client Swift et un simulateur Python temporaire sur la boucle locale du Mac. Elle vérifie les banques de 6 et 15 faders, un geste aller-retour, les touches, la sélection et la reprise verrouillée. Elle n’utilise ni le show ni l’iPad.
+Avec les outils en ligne de commande Apple, Python 3.13 et uv, la commande suivante lance le client Swift et un simulateur Python temporaire sur la boucle locale du Mac. Elle vérifie les banques de 6 et 15 faders, un geste aller-retour, les touches, la sélection, le suivi des presets, Assign, la saisie décimale, le Grand Master et la reprise verrouillée. Elle n’utilise ni le show ni l’iPad.
 
 ```bash
 uv run --no-project --python 3.13 --with-requirements PC/requirements.txt python Tests/loopback.py
@@ -57,7 +57,7 @@ uv run --no-project --python 3.13 --with-requirements PC/requirements.txt python
 
 ## Vérifier la connexion
 
-Commencer en démo. Pour tester la liaison sans modifier le show, choisir **Simulation** puis **Démarrer la simulation** dans Wing Relay sur Windows. Connecter les deux appareils au même réseau privé, ouvrir **Réseau** dans Wing et autoriser l’accès au réseau local. Sélectionner le PC si nécessaire puis saisir le code à huit chiffres.
+Pour tester la liaison sans modifier le show, choisir **Simulation** puis **Démarrer la simulation** dans Wing Relay sur Windows. Connecter les deux appareils au même réseau privé, ouvrir **Wing** et autoriser l’accès au réseau local. Sélectionner le PC si nécessaire puis saisir le code à huit chiffres.
 
 Si Xcode signale une source introuvable, extraire à nouveau l’archive complète. Si l’app cesse de s’ouvrir après expiration de la signature de test, rebrancher l’iPad et relancer **⌘R**.
 

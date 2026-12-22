@@ -1,6 +1,8 @@
 """Network test surface with no connection to a show."""
 import math
+import re
 import time
+from console import TYPES
 
 
 class Simulator:
@@ -30,6 +32,9 @@ class Simulator:
 
     async def wheels(self, group):
         group = self.group or group
+        self.preset_type = TYPES.index(group)
+        if not self.preset_type:
+            return group, []
         names = {"Position": ["Pan", "Tilt", "Pan Fine", "Tilt Fine"],
                  "Color": ["Red", "Green", "Blue", "White"], "Dimmer": ["Dimmer"],
                  "Focus": ["Focus", "Zoom"], "Beam": ["Iris", "Frost", "Prism", "Shutter"]}
@@ -77,10 +82,11 @@ class Simulator:
         self.status(f"Simulation · iPad → PC · fader {index + 1} à {level:.0%}")
 
     async def send(self, **fields):
-        from console import GROUPS
         value = fields.get("command", "")
-        if value.startswith("PT ") and int(value[3:]) in range(1, 10):
-            self.group = GROUPS[int(value[3:]) - 1]
+        if value.startswith("PT ") and int(value[3:]) in range(10):
+            self.group = TYPES[int(value[3:])]
+        elif match := re.fullmatch(r'Attribute "([^"]+)" At (-?[0-9.]+)', value):
+            self.attributes["Value", match[1]] = float(match[2])
         elif value.startswith("Layer "):
             self.layer = value[6:]
         elif value in ("Clear", "ClearSelection"):

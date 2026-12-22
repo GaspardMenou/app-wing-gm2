@@ -10,7 +10,6 @@ enum DeskLine {
         return names[token] ?? token.uppercased()
     }
 
-    // Local prediction is also used in the network-free demo.
     static let cycles = [
         "Assign":["Assign","Label","Appearance"], "Goto":["Goto","Load"],
         "Group":["Group","World","Filter"], "Fixture":["Fixture","Selection"],
@@ -121,14 +120,15 @@ struct EncoderState: Identifiable, Decodable, Equatable {
     var value: String
     let token: String
 
-    static func sample(_ group: String) -> [EncoderState] {
-        let labels = ["Position": ["Pan", "Tilt", "Pan Fine", "Tilt Fine"],
-                      "Color": ["Red", "Green", "Blue", "White"], "Dimmer": ["Dimmer"],
-                      "Focus": ["Focus", "Zoom"], "Beam": ["Iris", "Frost", "Prism", "Shutter"]]
-        let names = labels[group] ?? (1...4).map { "\(group) \($0)" }
-        return names.enumerated().map { index, name in
-            EncoderState(id: index, name: name, value: "50.00%", token: name)
-        }
+    static func steps(_ distance: Double, fine: Bool) -> Double {
+        fine ? distance / 5 : distance
+    }
+
+    func accepts(_ value: String, group: String) -> Bool {
+        guard token.range(of: #"^[a-zA-Z0-9_][a-zA-Z0-9_ .-]{0,62}\z"#, options: .regularExpression) != nil,
+              value.range(of: #"^-?[0-9]{1,5}(?:\.[0-9]{1,3})?\z"#, options: .regularExpression) != nil,
+              let number = Double(value), abs(number) <= 65535 else { return false }
+        return group != "Dimmer" || (0...100).contains(number)
     }
 }
 
@@ -138,6 +138,9 @@ struct Snapshot: Decodable {
     let group: String?
     let encoders: [EncoderState]?
     let simulated: Bool?
+    let followPresets: Bool?
+    let directValues: Bool?
+    let presetType: Int?
     let layer: String?
     let library: PoolSnapshot?
     let panelVersion, textRevision: Int?
@@ -159,23 +162,61 @@ struct PoolSnapshot: Decodable {
     let status: String
 }
 
+struct Assignment: Identifiable {
+    let page: Int
+    let index: Int
+    var key: Int?
+    var function: String?
+    var id: String { "\(page + 1).\(index + 1)" }
+    static let buttons = ["Go", "GoBack", "Pause", "Off", "On", "Flash", "Toggle", "Temp", "Load",
+                          "Goto", "Top", "Fix", "Learn", "Black", "ToFull", "ToZero", "Empty"]
+    static let faders = ["Master", "Rate", "Speed", "Crossfade", "CrossfadeA", "CrossfadeB",
+                         "StepFade", "MasterFade", "TempFade", "Empty"]
+    static let objects = ["Sequence", "Group", "Effect", "Macro"]
+    func command(part: Int, function: String, number: String) -> String? {
+        switch part {
+        case 0 where Self.objects.contains(function):
+            guard number.range(of: #"^[1-9][0-9]{0,4}\z"#, options: .regularExpression) != nil else { return nil }
+            return "Assign \(function) \(number) At Executor \(id)"
+        case 1...3 where Self.buttons.contains(function):
+            return "Assign \(function) ExecButton\(part) \(id)"
+        case 4 where Self.faders.contains(function):
+            return "Assign \(function) Fader \(id)"
+        default: return nil
+        }
+    }
+}
+
 @MainActor
 final class Desk: ObservableObject {
+    @Published var assignment: Assignment? = nil
     @Published private(set) var bank = Bank()
-    @Published private(set) var strips = (0..<6).map(Strip.demo)
-    @Published private(set) var status = "Démo"
+    @Published private(set) var strips = [Strip]()
+    @Published private(set) var status = ""
     @Published private(set) var canDisconnect = false
-    @Published private(set) var demo = true
+    @Published private(set) var validated = false
+    @Published private(set) var followPresets = false
+    @Published private(set) var presetType: Int? = nil
+    @Published private(set) var directValues = false
+    @Published private(set) var masterRequest: Int? = nil
+    @Published var fine = false
+    private var pendingMaster: Int?
+    private var pauseNotice: Task<Void, Never>?
+    @Published private(set) var fresh = false
+    private var freshUntil = ContinuousClock.now
+    var connectionLabel: String {
+        if ready { return modeTitle }
+        return status == "En ligne" || status == "Simulation" ? "En pause" : status
+    }
     private var simulatedRelay: Bool?
     var modeTitle: String {
-        if demo { return "Démo" }
         guard ready else { return "Hors ligne" }
         return simulatedRelay == true ? "Simulation" : "onPC"
     }
-    @Published private(set) var armed = true
+    @Published private(set) var armed = false
     @Published var line = ""
     @Published var last = ""
-    @Published private(set) var encoders = EncoderState.sample("Position")
+    @Published private(set) var encoders = [EncoderState]()
     @Published private(set) var encoderGroup = "Position"
     @Published private(set) var layer = "Value"
     @Published var libraryKind = "group"
@@ -184,30 +225,43 @@ final class Desk: ObservableObject {
     @Published var libraryItems = [LibraryItem]()
     @Published var libraryStatus = ""
     private var browsing = false
-    private var selection = Set<String>()
-    private let categories = ["All", "Dimmer", "Position", "Gobo", "Color", "Beam", "Focus", "Control", "Shapers", "Video"]
-    private var wheelKey: String { encoderGroup + "-" + layer }
+    static let categories = ["All", "Dimmer", "Position", "Gobo", "Color", "Beam", "Focus", "Control", "Shapers", "Video"]
 
     func browse(_ kind: String, page: Int, category: Int) {
-        guard (0...415).contains(page), categories.indices.contains(category) else { return }
+        guard ready, (0...415).contains(page), Self.categories.indices.contains(category) else { return }
         browsing = true
         libraryKind = kind
         libraryPage = page
         libraryCategory = category
         libraryItems = []
-        if demo {
-            let names = ["fixture": ["Spot", "Wash", "Beam", "PAR"], "group": ["Face", "Pont", "Sol", "Contre"],
-                         "preset": ["Centre", "Jardin", "Cour", "Public"], "effect": ["Cercle", "Vague", "Chase", "Pulse"]]
-            libraryStatus = "Démo"
-            for slot in 0..<24 {
-                let id = page * 24 + slot + 1
-                let name = names[kind]?[slot % 4] ?? kind
-                libraryItems.append(LibraryItem(slot: slot, number: String(id), name: "\(name) \(id)",
-                    selected: selection.contains(itemKey(id))))
+        libraryStatus = "Chargement…"
+        subscribeLibrary()
+    }
+
+    private func subscribeLibrary() {
+        if libraryKind == "preset" {
+            if followPresets {
+                send("follow", .i(libraryPage))
+                return
             }
+            // Legacy relays turn an armed browse into a PT command.
+            if armed { lock() }
+            libraryStatus = "Suivi automatique disponible avec Wing Relay 0.5.2."
+        }
+        send("browse", .s(libraryKind), .i(libraryPage), .i(libraryCategory))
+    }
+
+    func choosePresetType(_ category: Int) {
+        guard ready, armed, browsing, libraryKind == "preset",
+              Self.categories.indices.contains(category) else { return }
+        libraryPage = 0
+        libraryItems = []
+        libraryStatus = "Chargement…"
+        if followPresets {
+            send("selectPreset", .i(category))
         } else {
-            libraryStatus = "Chargement…"
-            send("browse", .s(kind), .i(page), .i(category))
+            libraryCategory = category
+            send("browse", .s("preset"), .i(0), .i(category))
         }
     }
 
@@ -222,83 +276,131 @@ final class Desk: ObservableObject {
     }
 
     func pick(_ slot: Int) {
-        guard ready, armed, let item = libraryItems.first(where: { $0.slot == slot }) else { return }
-        if demo { pickNumber(libraryPage * 24 + slot + 1); return }
+        guard browsing, ready, armed, let item = libraryItems.first(where: { $0.slot == slot }) else { return }
         send("pick", .s(libraryKind), .i(libraryPage), .i(libraryCategory), .i(slot))
         last = "Envoyé · \(libraryKind) \(item.number)"
     }
 
     func pickNumber(_ number: Int) {
-        guard ready, armed, (1...9999).contains(number) else { return }
-        if demo {
-            selection.formSymmetricDifference([itemKey(number)])
-            if libraryKind == "effect" { selectLayer("EffectSpeed") }
-            if libraryKind == "preset", libraryCategory > 0 { selectEncoderGroup(categories[libraryCategory]) }
-            browse(libraryKind, page: libraryPage, category: libraryCategory)
-            updateDemoWheels()
-        } else {
-            send("number", .s(libraryKind), .i(libraryPage), .i(libraryCategory), .i(number))
-        }
-        last = (demo ? "Démo · " : "Envoyé · ") + itemKey(number)
+        guard browsing, ready, armed, (1...9999).contains(number),
+              libraryKind != "preset" || !followPresets || presetType != nil else { return }
+        send("number", .s(libraryKind), .i(libraryPage), .i(libraryCategory), .i(number))
+        last = "Envoyé · " + itemKey(number)
     }
 
     func clearSelection() {
         guard ready, armed else { return }
-        if demo {
-            selection.removeAll()
-            browse(libraryKind, page: libraryPage, category: libraryCategory)
-            updateDemoWheels()
-        } else { send("clearSelection") }
-    }
-
-    private func updateDemoWheels() {
-        let fixtures = selection.filter { $0.hasPrefix("fixture ") }
-        if !fixtures.isEmpty, encoderGroup == "Position",
-           fixtures.allSatisfy({ (Int($0.dropFirst(8)) ?? 1) % 4 == 0 }) {
-            encoders = []
-            return
-        }
-        encoders = simulatedWheels[wheelKey] ?? EncoderState.sample(encoderGroup)
+        send("clearSelection")
     }
 
     func selectLayer(_ name: String) {
         guard armed, ready else { return }
         turns.removeAll()
         layer = name
-        if demo { updateDemoWheels() }
-        else { encoders = []; send("layer", .s(name)) }
+        encoders = []
+        send("layer", .s(name))
     }
-    private var simulatedWheels = [String: [EncoderState]]()
     private var turns = [String: (steps: Int, fine: Bool)]()
 
     func selectEncoderGroup(_ group: String) {
-        guard demo || (armed && ready) else { return }
+        guard armed, ready else { return }
         turns.removeAll()
         encoderGroup = group
         layer = "Value"
-        if demo { updateDemoWheels() }
-        else { encoders = []; send("selectGroup", .s(group)) }
+        encoders = []
+        send("selectGroup", .s(group))
     }
 
     func turn(_ id: Int, steps: Int, fine: Bool) {
         guard ready, armed, steps != 0, let index = encoders.firstIndex(where: { $0.id == id }) else { return }
         let wheel = encoders[index]
-        if demo {
-            let old = Double(wheel.value.dropLast()) ?? 50
-            let new = min(100, max(0, old + Double(steps) * (fine ? 0.04 : 0.4)))
-            encoders[index].value = String(format: "%.2f%%", new)
-            simulatedWheels[wheelKey] = encoders
-        } else {
-            let previous = turns[wheel.token]
-            let delta = (previous?.fine == fine ? previous?.steps ?? 0 : 0) + steps
-            turns[wheel.token] = (max(-256, min(256, delta)), fine)
-        }
+        let previous = turns[wheel.token]
+        let delta = (previous?.fine == fine ? previous?.steps ?? 0 : 0) + steps
+        turns[wheel.token] = (max(-256, min(256, delta)), fine)
     }
+
+    func setValue(_ value: String, for token: String, group: String) {
+        guard ready, armed, directValues, group == encoderGroup, line.isEmpty,
+              layer == "Value" || layer == "Suivi MA",
+              let item = encoders.first(where: { $0.token == token }),
+              item.accepts(value, group: group) else { return }
+        turns.removeValue(forKey: token)
+        send("value", .s(group), .s(token), .s(value))
+        last = "Demandé · \(item.name) \(value)"
+    }
+
+    func setMaster(_ percent: Int, initial: Bool = false) {
+        guard ready, armed, directValues, line.isEmpty, (0...100).contains(percent),
+              initial || masterRequest != nil else { return }
+        if initial {
+            pendingMaster = nil
+            send("master", .i(percent))
+        } else if masterRequest != percent { pendingMaster = percent }
+        masterRequest = percent
+    }
+
+    func dimmer(_ number: String) {
+        guard ready, armed, line.isEmpty, Self.validDimmer(number) else { return }
+        send("command", .s("At " + number))
+        last = "Demandé · At " + number
+    }
+
+    static func validDimmer(_ number: String) -> Bool {
+        guard number.range(of: #"^[0-9]{1,3}(?:\.[0-9]{1,3})?\z"#, options: .regularExpression) != nil,
+              let value = Double(number) else { return false }
+        return (0...100).contains(value)
+    }
+
+    func nudgeDimmer(_ delta: Int) {
+        guard ready, armed, line.isEmpty, delta != 0 else { return }
+        let line = "At \(delta > 0 ? "+" : "-") \(min(100, abs(delta)))"
+        send("command", .s(line))
+        last = "Demandé · " + line
+    }
+
+    private var assignFunction: String? {
+        Assignment.buttons.first { line == "Assign " + $0 }
+    }
+    var canAssignKey: Bool {
+        directValues && (["Assign", "Assign Exec", "Assign Executor"].contains(line) || assignFunction != nil)
+    }
+
+    func openAssignment(_ index: Int, key: Int? = nil) {
+        guard ready, armed, directValues, bank.indices.contains(index),
+              strips.contains(where: { $0.id == index }) else { return }
+        let function = assignFunction
+        if !line.isEmpty { press("Esc") }
+        assignment = Assignment(page: bank.page, index: index, key: key, function: function)
+    }
+
+    func resolveAssignment() -> Bool {
+        guard directValues, line.range(of: #"^Assign (?:Executor|Exec) [1-9][0-9]{0,2}(?:\.[1-9][0-9]?)?$"#,
+                                      options: .regularExpression) != nil else { return false }
+        let address = line.split(separator: " ").last!.split(separator: ".").compactMap { Int($0) }
+        let page = address.count == 2 ? address[0] - 1 : bank.page
+        let index = address.last! - 1
+        guard page == bank.page, bank.indices.contains(index), strips.contains(where: { $0.id == index }) else {
+            press("Esc")
+            last = "Choisis la banque de cet exécuteur"
+            return true
+        }
+        openAssignment(index)
+        return true
+    }
+
+    func applyAssignment(_ target: Assignment, part: Int, function: String, number: String) {
+        guard ready, armed, assignment?.id == target.id, bank.page == target.page,
+              strips.contains(where: { $0.id == target.index }),
+              let command = target.command(part: part, function: function, number: number) else { return }
+        send("program", .s(command))
+        last = "Envoyé · " + command
+        assignment = nil
+    }
+
     private var socket: NWConnection?
     private var timer: Task<Void, Never>?
     // Kept only in memory. An unauthenticated attempt must never be retried.
     private var target: (endpoint: NWEndpoint, code: String)?
-    private var validated = false
     private var wantsControl = false
     private var textRevision: Int?
     private var lineFeedback: Task<Void, Never>?
@@ -308,19 +410,20 @@ final class Desk: ObservableObject {
     @Published private(set) var nativeKeys = false
     private(set) var panelVersion = 0
     private var suspended = false
+    private var inactive = false
     private var retrySeconds = 1
     private var deadline = ContinuousClock.now
     private var held = Set<Int>()
     private var pending = [Int: Double]()
-    private var simulated = [Int: Strip]()
     var connected: Bool { socket != nil }
-    var ready: Bool { demo || (connected && !strips.isEmpty && ContinuousClock.now < deadline) }
+    var ready: Bool { connected && fresh && !strips.isEmpty && ContinuousClock.now < freshUntil }
 
     func close(_ message: String = "Déconnecté") {
         wantsControl = false
         target = nil
         canDisconnect = false
         validated = false
+        inactive = false
         simulatedRelay = nil
         suspended = false
         retrySeconds = 1
@@ -329,6 +432,7 @@ final class Desk: ObservableObject {
     }
 
     private func stopTransport(_ message: String) {
+        fresh = false
         disarm()
         nativeKeys = false
         textRevision = nil
@@ -337,15 +441,40 @@ final class Desk: ObservableObject {
         socket = nil
         timer?.cancel()
         timer = nil
-        demo = false
+        if validated && !suspended {
+            deferNotice()
+        } else {
+            pauseNotice?.cancel()
+            pauseNotice = nil
+            clearReadings()
+            status = message
+        }
+        line = ""
+        last = ""
+    }
+
+    private func clearReadings() {
+        presetType = nil
         libraryItems = []
         libraryStatus = browsing ? "En attente du relais…" : ""
         layer = "Suivi MA"
         encoders = []
         strips = []
-        status = message
-        line = ""
-        last = ""
+    }
+
+    private func deferNotice() {
+        guard pauseNotice == nil else { return }
+        pauseNotice = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(1800)) } catch { return }
+            guard let self, !self.fresh else { return }
+            self.clearReadings()
+            self.status = "En attente du relais…"
+        }
+    }
+
+    func pauseInput() {
+        inactive = true
+        disarm()
     }
 
     func suspend() {
@@ -357,6 +486,7 @@ final class Desk: ObservableObject {
     }
 
     func resume() {
+        inactive = false
         guard suspended else { return }
         suspended = false
         openTransport()
@@ -366,37 +496,23 @@ final class Desk: ObservableObject {
         guard validated else { close(message); return }
         let delay = retrySeconds
         retrySeconds = min(delay * 2, 8)
-        stopTransport("Reconnexion dans \(delay) s…")
+        stopTransport(message)
         timer = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            do { try await Task.sleep(for: .milliseconds(delay == 1 ? 250 : delay * 1000)) } catch { return }
             guard !Task.isCancelled else { return }
             self?.openTransport()
         }
     }
 
-    func simulate() {
-        close("Démo")
-        demo = true
-        selectEncoderGroup(encoderGroup)
-        select(bank)
-        armed = true
-    }
-
     func select(_ next: Bank) {
-        let demoControl = demo && armed
+        fresh = false
         disarm()
         bank = next
-        line = ""
-        if demo {
-            strips = next.indices.map { simulated[next.page * 100 + $0] ?? Strip.demo($0) }
-            armed = demoControl
-        } else {
-            strips = []
-            if connected {
-                status = "Lecture…"
-                deadline = .now + .seconds(3)
-                subscribe()
-            }
+        strips = []
+        if connected {
+            status = "Lecture…"
+            deadline = .now + .seconds(3)
+            subscribe()
         }
     }
 
@@ -410,6 +526,10 @@ final class Desk: ObservableObject {
             status = "IP ou code invalide"
             return
         }
+        bank = Bank()
+        encoderGroup = "Position"
+        libraryCategory = 2
+        followPresets = false
         target = (endpoint, code)
         canDisconnect = true
         openTransport()
@@ -422,7 +542,7 @@ final class Desk: ObservableObject {
         if validated, case .service(let name, let type, let domain, _) = endpoint {
             endpoint = .service(name: name, type: type, domain: domain, interface: nil)
         }
-        status = validated ? "Reconnexion…" : "Connexion…"
+        if !validated { status = "Connexion…" }
         let tcp = NWProtocolTCP.Options()
         tcp.noDelay = true
         let link = NWConnection(to: endpoint, using: NWParameters(tls: nil, tcp: tcp))
@@ -431,8 +551,7 @@ final class Desk: ObservableObject {
         link.start(queue: .main)
         send("hello", .s(target.code))
         subscribe()
-        send("group", .s(encoderGroup))
-        if browsing { send("browse", .s(libraryKind), .i(libraryPage), .i(libraryCategory)) }
+        send("group", .s(encoderGroup == "All" ? "Position" : encoderGroup))
         receive(link, size: nil)
         timer = Task { [weak self] in
             var tick = 0
@@ -445,6 +564,15 @@ final class Desk: ObservableObject {
                 }
                 tick += 1
                 if tick % 15 == 0 { self.send("ping") }
+                if self.fresh && !self.ready {
+                    self.fresh = false
+                    self.disarm()
+                    self.deferNotice()
+                }
+                if let level = self.pendingMaster, self.armed {
+                    self.send("master", .i(level))
+                    self.pendingMaster = nil
+                }
                 for (id, value) in self.pending where self.armed {
                     self.send("fader", .i(self.bank.page), .i(id), .f(value))
                 }
@@ -498,7 +626,17 @@ final class Desk: ObservableObject {
                     let simulated = state.simulated == true
                     if let previous = self.simulatedRelay, previous != simulated { self.lock() }
                     self.simulatedRelay = simulated
-                    self.validated = true
+                    if self.fresh && ContinuousClock.now >= self.freshUntil {
+                        self.fresh = false
+                        self.disarm()
+                    }
+                    let firstSnapshot = !self.fresh
+                    self.pauseNotice?.cancel()
+                    self.pauseNotice = nil
+                    self.freshUntil = .now + .milliseconds(800)
+                    if firstSnapshot { self.fresh = true }
+                    if self.directValues != (state.directValues == true) { self.directValues = state.directValues == true }
+                    if !self.validated { self.validated = true }
                     self.retrySeconds = 1
                     self.panelVersion = state.panelVersion ?? 0
                     if self.nativeKeys != (state.keyText != nil) { self.nativeKeys = state.keyText != nil }
@@ -509,22 +647,46 @@ final class Desk: ObservableObject {
                     if self.strips != state.strips { self.strips = state.strips }
                     let status = simulated ? "Simulation" : "En ligne"
                     if self.status != status { self.status = status }
-                    if let group = state.group, group != self.encoderGroup {
-                        self.turns.removeAll()
-                        self.encoderGroup = group
-                    }
-                    if let layer = state.layer, layer != self.layer { self.layer = layer }
-                    if let encoders = state.encoders, self.encoders != encoders { self.encoders = encoders }
+                    self.deadline = .now + .seconds(3)
+                    self.reflectPresets(state)
+                    if firstSnapshot && self.browsing { self.subscribeLibrary() }
                     if self.browsing, let pool = state.library, pool.kind == self.libraryKind,
+                       pool.kind != "preset" || !self.followPresets || self.presetType != nil,
                        pool.page == self.libraryPage, pool.category == self.libraryCategory {
                         if self.libraryItems != pool.items { self.libraryItems = pool.items }
                         if self.libraryStatus != pool.status { self.libraryStatus = pool.status }
                     }
-                    self.deadline = .now + .milliseconds(800)
                     if self.wantsControl && !self.armed { self.arm() }
                 }
                 self.receive(link, size: nil)
             }
+        }
+    }
+
+    private func reflectPresets(_ state: Snapshot) {
+        let supportsFollow = state.followPresets == true
+        if followPresets != supportsFollow { followPresets = supportsFollow }
+        let category = state.presetType.flatMap { Self.categories.indices.contains($0) ? $0 : nil }
+        if presetType != category { presetType = category }
+        if supportsFollow && category == nil && browsing && libraryKind == "preset" {
+            if !libraryItems.isEmpty { libraryItems = [] }
+            if libraryStatus != "En attente du type MA2" { libraryStatus = "En attente du type MA2" }
+        }
+        let group = category.map { Self.categories[$0] } ?? state.group
+        if let group, group != encoderGroup {
+            turns.removeAll()
+            encoderGroup = group
+        }
+        if let category, category != libraryCategory, !browsing || libraryKind == "preset" {
+            libraryCategory = category
+            libraryItems = []
+            if browsing { libraryStatus = "Chargement…" }
+        }
+        if let next = state.layer, layer != next { layer = next }
+        let next = state.encoders ?? []
+        if encoders != next {
+            if encoders.map(\.token) != next.map(\.token) { turns.removeAll() }
+            encoders = next
         }
     }
 
@@ -534,35 +696,33 @@ final class Desk: ObservableObject {
     }
 
     private func disarm() {
+        assignment = nil
         lineFeedback?.cancel()
         line = ""
         localEntry = false
-        if armed && !demo { send("arm", .i(0)) }
+        if armed { send("arm", .i(0)) }
         for token in held {
             send("key", .i(bank.page), .i(token / 3), .i(token % 3), .i(0))
         }
         held.removeAll()
         pending.removeAll()
+        pendingMaster = nil
+        masterRequest = nil
         turns.removeAll()
         armed = false
     }
 
     func arm() {
-        if ready && !armed {
-            wantsControl = !demo
-            if !demo { send("arm", .i(1)) }
+        if ready && !armed && !inactive {
+            wantsControl = true
+            send("arm", .i(1))
             armed = true
         }
     }
 
     func move(_ id: Int, to value: Double) {
-        guard ready, armed, let i = strips.firstIndex(where: { $0.id == id }) else { return }
-        if demo {
-            strips[i].level = value
-            simulated[bank.page * 100 + id] = strips[i]
-        } else {
-            pending[id] = value
-        }
+        guard ready, armed, strips.contains(where: { $0.id == id && $0.level != nil }) else { return }
+        pending[id] = value
     }
 
     func button(_ id: Int, _ key: Int, down: Bool) {
@@ -570,14 +730,7 @@ final class Desk: ObservableObject {
         if down {
             guard armed, ready, held.insert(token).inserted else { return }
         } else if held.remove(token) == nil { return }
-        if demo {
-            if let i = strips.firstIndex(where: { $0.id == id }), down {
-                strips[i].running = key != 2
-                simulated[bank.page * 100 + id] = strips[i]
-            }
-        } else {
-            send("key", .i(bank.page), .i(id), .i(key), .i(down ? 1 : 0))
-        }
+        send("key", .i(bank.page), .i(id), .i(key), .i(down ? 1 : 0))
     }
 
     private func reflect(_ text: String) {
@@ -605,6 +758,7 @@ final class Desk: ObservableObject {
 
     func press(_ token: String) {
         guard ready, armed else { return }
+        if token == "Please", resolveAssignment() { return }
         if token == "⌫" {
             editLocally(DeskLine.appending(token, to: line))
             return
@@ -633,8 +787,8 @@ final class Desk: ObservableObject {
     func submit(program: Bool = false) {
         let command = line.trimmingCharacters(in: .whitespaces)
         guard ready, armed, !command.isEmpty, command.count <= 120 else { return }
-        if !demo { send(program ? "program" : "command", .s(command)) }
-        last = (demo ? "Simulation · " : "Envoyé · ") + command
+        send(program ? "program" : "command", .s(command))
+        last = "Envoyé · " + command
         localEntry = false
         line = ""
     }

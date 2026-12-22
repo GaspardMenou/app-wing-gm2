@@ -21,13 +21,17 @@ struct Surface: View {
 
     var body: some View {
         GeometryReader { geo in
-            if geo.size.width < 830 || geo.size.height < 500 {
+            if !desk.validated {
+                ConnectionSheet(desk: desk)
+            } else if geo.size.width < 830 || geo.size.height < 500 {
                 ContentUnavailableView("Agrandir Wing", systemImage: "ipad.landscape",
                                        description: Text("Utilise l’iPad en paysage et en plein écran."))
                     .onAppear { desk.lock() }
             } else if programming {
                 EncodingDesk(desk: desk, settings: { setup = true }) { count in
-                    desk.select(Bank(page: desk.bank.page, first: desk.bank.first / count * count, count: count))
+                    if desk.bank.count != count {
+                        desk.select(Bank(page: desk.bank.page, first: desk.bank.first / count * count, count: count))
+                    }
                     programming = false
                 }
             } else {
@@ -57,14 +61,40 @@ struct Surface: View {
             }
         }
         .background(Color(white: 0.045).ignoresSafeArea())
+        .statusBarHidden(desk.validated)
         .tint(amber)
-        .sheet(isPresented: $setup) { ConnectionSheet(desk: desk) }
+        .sheet(item: $desk.assignment) { target in
+            AssignmentMenu(desk: desk, target: target)
+        }
+        .sheet(isPresented: $setup) {
+            NavigationStack {
+                Form {
+                    LabeledContent("Relais", value: desk.ready ? desk.modeTitle : desk.status)
+                    LabeledContent("Commandes", value: "Lecture seule")
+                    Button("Déconnecter et changer de PC", role: .destructive) {
+                        desk.close()
+                    }
+                }
+                .navigationTitle("Connexion")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { Button("Fermer") { setup = false } }
+            }
+            .presentationDetents([.medium])
+        }
+        .onChange(of: desk.validated) { _, connected in
+            if !connected {
+                programming = true
+                library = false
+                setup = false
+            }
+        }
         .fullScreenCover(isPresented: $library, onDismiss: { desk.endBrowsing() }) {
             LibraryView(desk: desk)
         }
         .onChange(of: phase) { _, value in
             if value == .active { desk.resume() }
-            else { desk.suspend() }
+            else if value == .background { desk.suspend() }
+            else { desk.pauseInput() }
         }
     }
 
@@ -89,7 +119,7 @@ struct Surface: View {
                 desk.lock()
                 setup = true
             } label: {
-                Label(desk.status, systemImage: desk.connected ? "wifi" : "network")
+                Label(desk.connectionLabel, systemImage: desk.connected ? "wifi" : "network")
                     .lineLimit(1).minimumScaleFactor(0.7)
             }.foregroundStyle(desk.connected && desk.ready ? mint : amber)
             Button {
@@ -115,7 +145,7 @@ struct Surface: View {
                     .frame(minHeight: 32)
             }
             .buttonStyle(.bordered)
-            Text(desk.demo ? "DÉMO  /  Hors réseau" : desk.armed ? "COMMANDES ACTIVES" : "LECTURE SEULE")
+            Text(desk.armed ? "COMMANDES ACTIVES" : "LECTURE SEULE")
                 .font(.caption.bold()).foregroundStyle(desk.armed ? amber : mint)
                 .lineLimit(1).minimumScaleFactor(0.7)
             Spacer()
@@ -128,72 +158,95 @@ struct Surface: View {
     }
 }
 
-struct Channel: View {
-    @ObservedObject var desk: Desk
-    let strip: Strip
-    var compact = false
-    var target: (() -> Void)? = nil
+struct FaderTrack: View {
+    let level: Double?
+    let running: Bool
+    let move: (Double) -> Void
     @State private var start: Double?
     @GestureState private var moving = false
     @State private var local = 0.0
 
     var body: some View {
-        let level = moving ? local : strip.level ?? 0
-        VStack(spacing: compact ? 3 : 6) {
-            Capsule().fill(strip.running ? mint : Color.white.opacity(0.14)).frame(height: 4)
-            if compact {
-                HStack(spacing: 2) {
-                    Text("\(strip.id + 1)").foregroundStyle(.secondary)
-                    Spacer(minLength: 0)
-                    levelText(level)
-                }.font(.caption.monospacedDigit().bold()).frame(height: 16)
-                stripName.font(.caption.bold()).frame(height: 17)
-                HStack(spacing: 3) { executionKey(2); executionKey(1) }.frame(height: 44)
-            } else {
-                Text(String(format: "%02d", strip.id + 1)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                stripName.font(.subheadline.bold())
-                executionKey(2)
-                executionKey(1)
-                levelText(level).font(.system(.body, design: .monospaced, weight: .semibold))
-            }
-            GeometryReader { geo in
-                let travel = max(1, geo.size.height - 44)
-                ZStack {
-                    ForEach(0..<11, id: \.self) { mark in
-                        Rectangle().fill(Color.white.opacity(mark % 5 == 0 ? 0.38 : 0.16))
-                            .frame(width: mark % 5 == 0 ? 35 : 22, height: 1)
-                            .offset(y: travel * (CGFloat(mark) / 10 - 0.5))
-                    }
-                    Capsule().fill(.black).frame(width: 9, height: travel)
-                    Capsule().fill(strip.running ? mint : amber).frame(width: 3, height: travel * level)
-                        .offset(y: travel * (1 - level) / 2)
-                    if strip.level != nil {
-                        RoundedRectangle(cornerRadius: 5)
-                            .fill(LinearGradient(colors: [.white, .gray, Color(white: 0.86)],
-                                                 startPoint: .top, endPoint: .bottom))
-                            .frame(height: 42)
-                            .overlay(Rectangle().fill(.black).frame(height: 3))
-                            .shadow(color: .black, radius: 3, y: 3)
-                            .offset(y: travel * (0.5 - level))
-                    }
+        GeometryReader { geo in
+            let levelValue = moving ? local : level ?? 0
+            let travel = max(1, geo.size.height - 44)
+            ZStack {
+                ForEach(0..<11, id: \.self) { mark in
+                    Rectangle().fill(Color.white.opacity(mark % 5 == 0 ? 0.38 : 0.16))
+                        .frame(width: mark % 5 == 0 ? 35 : 22, height: 1)
+                        .offset(y: travel * (CGFloat(mark) / 10 - 0.5))
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .contentShape(Rectangle())
-                .gesture(DragGesture(minimumDistance: 1)
-                    .updating($moving) { _, state, _ in state = true }
-                    .onChanged { drag in
-                        guard let actual = strip.level else { return }
-                        if start == nil { start = actual }
-                        local = min(1, max(0, (start ?? actual) - Double(drag.translation.height / travel)))
-                        desk.move(strip.id, to: local)
-                    }
-                    .onEnded { _ in start = nil })
-                .onChange(of: moving) { _, active in if !active { start = nil } }
+                Capsule().fill(.black).frame(width: 9, height: travel)
+                Capsule().fill(running ? mint : amber).frame(width: 3, height: travel * levelValue)
+                    .offset(y: travel * (1 - levelValue) / 2)
+                if level != nil {
+                    RoundedRectangle(cornerRadius: 5)
+                        .fill(LinearGradient(colors: [.white, .gray, Color(white: 0.86)],
+                                             startPoint: .top, endPoint: .bottom))
+                        .frame(height: 42)
+                        .overlay(Rectangle().fill(.black).frame(height: 3))
+                        .shadow(color: .black, radius: 3, y: 3)
+                        .offset(y: travel * (0.5 - levelValue))
+                }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 1)
+                .updating($moving) { _, state, _ in state = true }
+                .onChanged { drag in
+                    guard let actual = level else { return }
+                    if start == nil { start = actual }
+                    local = min(1, max(0, (start ?? actual) - Double(drag.translation.height / travel)))
+                    move(local)
+                }
+                .onEnded { _ in start = nil })
+            .onChange(of: moving) { _, active in if !active { start = nil } }
+        }
+    }
+}
+
+struct Channel: View {
+    @ObservedObject var desk: Desk
+    let strip: Strip
+    var compact = false
+    var target: (() -> Void)? = nil
+    @State private var editingLevel = false
+
+    var body: some View {
+        VStack(spacing: compact ? 3 : 5) {
+            Capsule().fill(strip.running ? mint : Color.white.opacity(0.14)).frame(height: 4)
+            Button {
+                if let target { target() } else { desk.openAssignment(strip.id) }
+            } label: {
+                VStack(spacing: 2) {
+                    Text("E\(strip.id + 1)").font(.caption.monospacedDigit().bold()).foregroundStyle(amber)
+                    stripName.font(.caption.bold())
+                }
+                .frame(maxWidth: .infinity, minHeight: 36)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Affectation de l’exécuteur")
+            executionKey(2)
+            executionKey(1)
+            Button { editingLevel = true } label: {
+                levelText(strip.level ?? 0).font(.system(.subheadline, design: .monospaced, weight: .semibold))
+                    .frame(maxWidth: .infinity, minHeight: 32).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(strip.level == nil || !desk.line.isEmpty)
+            .popover(isPresented: $editingLevel) {
+                ValuePad(title: "Exec \(desk.bank.page+1).\(strip.id+1)", hint: "Niveau du fader · 0 à 100 %",
+                         accepts: { Double($0).map { (0...100).contains($0) } ?? false }) {
+                    if desk.line.isEmpty, let value = Double($0) { desk.move(strip.id, to: value / 100) }
+                }
+            }
+            FaderTrack(level: strip.level, running: strip.running) { desk.move(strip.id, to: $0) }
+                .disabled(!desk.line.isEmpty)
             executionKey(0)
         }
         .padding(compact ? 3 : 5).frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(panel, in: RoundedRectangle(cornerRadius: 9))
+        .background(panel, in: RoundedRectangle(cornerRadius: 6))
     }
 
     private var stripName: some View {
@@ -208,12 +261,18 @@ struct Channel: View {
     }
 
     @ViewBuilder private func executionKey(_ id: Int) -> some View {
-        if let target {
+        if desk.canAssignKey {
+            Button("E\(strip.id + 1) · \(id+1)") { desk.openAssignment(strip.id, key: id) }
+                .buttonStyle(DeskKeyStyle(selected: true)).frame(height: 44)
+        } else if let target {
             Button(action: target) {
                 Text("E\(strip.id + 1)").font(.caption.bold()).minimumScaleFactor(0.6)
                     .frame(maxWidth: .infinity, minHeight: 44)
                     .foregroundStyle(.yellow).background(Color(white: 0.21), in: RoundedRectangle(cornerRadius: 5))
             }.buttonStyle(.plain)
+        } else if !desk.line.isEmpty {
+            Text(strip.keys[id].title).font(.caption).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, minHeight: 44)
         } else {
             holdKey(id)
         }
@@ -240,6 +299,7 @@ struct HoldKey: View {
             .foregroundStyle(pressed || key.active ? Color.black : primary ? mint : Color.white)
             .background(pressed || key.active ? mint : Color(white: primary ? 0.23 : 0.16),
                         in: RoundedRectangle(cornerRadius: 6))
+            .overlay(RoundedRectangle(cornerRadius: 6).stroke(primary ? mint.opacity(0.7) : amber.opacity(0.55)))
             .gesture(DragGesture(minimumDistance: 0).updating($pressed) { _, state, _ in state = true })
             .onChange(of: pressed) { _, value in changed(value) }
             .onDisappear { if pressed { changed(false) } }
@@ -255,7 +315,7 @@ struct Keypad: View {
         ["7", "8", "9", "+", "Thru"],
         ["4", "5", "6", "−", "At"],
         ["1", "2", "3", "Full", "Time"],
-        ["0", ".", "⌫", "Reset", "Please"]
+        ["0", ".", "Assign", "Esc", "Please"]
     ]
 
     var body: some View {
@@ -272,11 +332,7 @@ struct Keypad: View {
                     ForEach(rows[row], id: \.self) { title in
                         Button { tap(title) } label: {
                             Text(title).font(.headline).minimumScaleFactor(0.6).lineLimit(1)
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                .foregroundStyle(title == "Please" ? .black : Color.white)
-                                .background(title == "Please" ? amber : Color(white: title.first?.isNumber == true ? 0.22 : 0.15),
-                                            in: RoundedRectangle(cornerRadius: 8))
-                        }.buttonStyle(.plain)
+                        }.buttonStyle(DeskKeyStyle(selected: title == "Please", emphatic: title.first?.isNumber == true))
                     }
                 }
             }
@@ -284,7 +340,7 @@ struct Keypad: View {
     }
 
     private func tap(_ title: String) {
-        desk.press(title == "Reset" ? "Esc" : title == "−" ? "-" : title)
+        desk.press(title == "−" ? "-" : title)
     }
 }
 
@@ -345,7 +401,6 @@ struct ConnectionSheet: View {
     @State private var pasteError = false
     @AppStorage("relay") private var ip = ""
     @State private var code = ""
-    @Environment(\.dismiss) private var dismiss
 
     private var target: NWEndpoint? {
         if manual {
@@ -359,49 +414,56 @@ struct ConnectionSheet: View {
     }
 
     private var current: Binding<String> { editingIP ? $ip : $code }
-    private var canConnect: Bool { target != nil && code.count == 8 && code.utf8.allSatisfy { (48...57).contains($0) } }
+    private var canConnect: Bool { !desk.canDisconnect && target != nil && code.count == 8 && code.utf8.allSatisfy { (48...57).contains($0) } }
 
     var body: some View {
         NavigationStack {
             HStack(alignment: .top, spacing: 18) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
-                        relayPicker
-                        if backup { entry(isIP: false) } else { nativeCode }
-                        Button {
-                            field = nil
-                            backup.toggle()
-                        } label: {
-                            Label(backup ? "Clavier de l’iPad" : "Utiliser le pavé de secours",
-                                  systemImage: backup ? "keyboard" : "square.grid.3x3")
-                        }
-                        .font(.subheadline)
-                        .frame(minHeight: 40)
-                        Text(desk.status).font(.subheadline).foregroundStyle(mint)
+                        Label("Wing", systemImage: "slider.vertical.3").font(.largeTitle.bold()).foregroundStyle(amber)
+                        Text("Connexion au PC").font(.title2.bold())
+                        Text("Choisis le PC de régie et saisis le code affiché dans Wing Relay.")
+                            .foregroundStyle(.secondary)
+                        Group {
+                            relayPicker
+                            if backup { entry(isIP: false) } else { nativeCode }
+                            Button {
+                                field = nil
+                                backup.toggle()
+                            } label: {
+                                Label(backup ? "Clavier de l’iPad" : "Utiliser le pavé de secours",
+                                      systemImage: backup ? "keyboard" : "square.grid.3x3")
+                            }
+                            .font(.subheadline)
+                            .frame(minHeight: 40)
+                        }.disabled(desk.canDisconnect)
                         if desk.canDisconnect {
-                            Button("Déconnecter", role: .destructive) { desk.close(); dismiss() }
-                                .buttonStyle(.bordered)
+                            HStack {
+                                ProgressView()
+                                Text("En attente des niveaux…").foregroundStyle(mint)
+                                Spacer()
+                                Button("Annuler") { desk.close() }
+                            }.frame(minHeight: 48)
+                        } else {
+                            if !desk.status.isEmpty && desk.status != "Déconnecté" {
+                                Text(desk.status).font(.subheadline).foregroundStyle(amber)
+                            }
+                            connectButton
                         }
-                        Text("Après une coupure, Wing retrouve le mode choisi dès que les niveaux reviennent. Verrouiller conserve la lecture seule.")
-                            .font(.footnote).foregroundStyle(.secondary)
-                        Text("Utilise un réseau de régie privé. Les échanges OSC ne sont pas chiffrés.")
+                        Text("Utilise un réseau privé. Les échanges OSC ne sont pas chiffrés.")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
+                    .padding(4)
                 }
                 if backup {
-                    fallbackPanel
+                    fallbackPanel.disabled(desk.canDisconnect)
                 }
             }
+            .frame(maxWidth: backup ? 900 : 520, maxHeight: 500)
             .padding(.horizontal, 18)
             .padding(.vertical, 10)
-            .safeAreaInset(edge: .bottom) {
-                connectButton
-            }
-            .navigationTitle("Connexion")
-            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Fermer") { dismiss() } }
-                ToolbarItem(placement: .primaryAction) { Button("Démo") { desk.simulate(); dismiss() } }
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
                     Button("Terminé") { field = nil }
@@ -492,15 +554,16 @@ struct ConnectionSheet: View {
     private var connectButton: some View {
         Button {
             guard canConnect, let target else { return }
+            field = nil
+            revealed = false
             desk.connect(endpoint: target, code: code)
-            dismiss()
         } label: {
             Label("Se connecter en lecture seule", systemImage: "lock")
                 .frame(maxWidth: .infinity, minHeight: 36)
         }
         .buttonStyle(.borderedProminent).foregroundStyle(Color.black)
         .disabled(!canConnect)
-        .padding(.horizontal, 18).padding(.bottom, 10)
+        .padding(.bottom, 8)
     }
 
     @ViewBuilder private var relayPicker: some View {

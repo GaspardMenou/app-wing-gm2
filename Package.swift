@@ -11,7 +11,7 @@ let package = Package(
         .target(
             name: "AppModule",
             path: "Wing.swiftpm",
-            exclude: ["Package.swift"]
+            exclude: ["Package.swift", "Assets.xcassets"]
         )
     ]
 )

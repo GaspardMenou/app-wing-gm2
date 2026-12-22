@@ -7,7 +7,7 @@ private enum ConsolePaint {
     static let edge = Color(white: 0.35)
 }
 
-private struct DeskKeyStyle: ButtonStyle {
+struct DeskKeyStyle: ButtonStyle {
     var selected = false
     var emphatic = false
     @Environment(\.isEnabled) private var enabled
@@ -37,14 +37,11 @@ struct EncodingDesk: View {
     @State private var dialogLine = ""
     @State private var confirm = false
     @State private var message = ""
-    @State private var master: Int?
-    @State private var masterName = ""
     @State private var showMaster = false
     @State private var blackout = false
     @State private var help = false
     @State private var helpEdit = false
     private var writable: Bool { desk.ready && desk.armed }
-    private let pools = ["group", "fixture", "preset", "effect"]
     var body: some View {
         GeometryReader { geo in
             let width = geo.size.width - 14
@@ -72,10 +69,10 @@ struct EncodingDesk: View {
             }
         }
         .onChange(of: desk.ready) { _, ready in
-            if !ready { master = nil; confirm = false; editor = false; chosen = nil; blackout = false; message = "" }
+            if !ready { confirm = false; editor = false; chosen = nil; blackout = false; message = "" }
         }
         .onChange(of: desk.armed) { _, armed in
-            if !armed { confirm = false; editor = false; chosen = nil; blackout = false; message = "" }
+            if !armed { showMaster = false; confirm = false; editor = false; chosen = nil; blackout = false; message = "" }
         }
         .alert("Confirmer dans grandMA2", isPresented: $confirm) {
             Button("Annuler", role: .cancel) {}
@@ -84,16 +81,15 @@ struct EncodingDesk: View {
                 desk.submit(program: true)
             }
         } message: { Text(dialogLine) }
-        .sheet(isPresented: $showMaster) { masterSelection }
+
         .alert("Encodage", isPresented: $help) {
             Button("Fermer") {}
         } message: {
-            Text("Réseau puis Activer. En mode MA2, les touches sont envoyées directement. At ×2 appelle Normal, Full donne 100 %. Assign ×2 renomme, ×3 colore. Touche ensuite un objet dans Sélection ou un bouton E sous les encodeurs. Esc annule la ligne.")
+            Text("La connexion commence en lecture seule. Touche Activer pour commander. En mode MA2, les touches sont envoyées directement. At ×2 appelle Normal, Full donne 100 %. Assign ×2 renomme, ×3 colore. Touche ensuite un objet dans Sélection ou un bouton E sous les encodeurs. Esc annule la ligne.")
         }
     }
 
     private func openLibrary(_ kind: String) {
-        if desk.usingPanel && !desk.line.isEmpty { desk.editLocally(desk.line) }
         if desk.libraryKind != kind { desk.libraryPage = 0 }
         desk.libraryKind = kind
         library = true
@@ -136,7 +132,7 @@ struct EncodingDesk: View {
     }
 
     private func target(for id: Int) -> (() -> Void)? {
-        guard !desk.line.isEmpty else { return nil }
+        guard !desk.line.isEmpty, !desk.canAssignKey else { return nil }
         return {
             guard writable, !desk.line.isEmpty else { return }
             useTarget(DeskLine.targeting("Exec", "\(desk.bank.page+1).\(id+1)", after: desk.line))
@@ -156,12 +152,13 @@ struct EncodingDesk: View {
         let prompt = desk.line.isEmpty ? status : desk.line
         return HStack(spacing: 6) {
             Circle().fill(writable ? Color.yellow : Color.gray).frame(width: 12, height: 12)
-            Text("[\(desk.nativeKeys ? "MA2" : desk.demo ? "Démo" : "Local")]> \(prompt)").font(.system(.subheadline, design: .monospaced))
+            Text("[\(desk.usingPanel ? "MA2" : desk.nativeKeys ? "Édition" : desk.modeTitle)]> \(prompt)").font(.system(.subheadline, design: .monospaced))
                 .lineLimit(1).truncationMode(.head).minimumScaleFactor(0.7)
             Spacer(minLength: 0)
-            Button("⌫") { tap("⌫") }.frame(width: 42).buttonStyle(DeskKeyStyle())
-            Button(desk.status) { desk.lock(); settings() }
-                .frame(maxWidth: 102).buttonStyle(DeskKeyStyle(selected: desk.connected))
+            if !desk.usingPanel {
+                Button("⌫") { tap("⌫") }.frame(width: 42).buttonStyle(DeskKeyStyle())
+                    .disabled(!writable || desk.line.isEmpty)
+            }
             Button(desk.armed ? "Verrouiller" : "Activer") {
                 if desk.armed { desk.lock() } else { desk.arm() }
             }
@@ -173,7 +170,6 @@ struct EncodingDesk: View {
     }
 
     private func pageBank(_ step: Int) {
-        master = nil
         desk.select(Bank(page: desk.bank.page, first: desk.bank.first + 6 * step, count: 6))
     }
 
@@ -184,18 +180,21 @@ struct EncodingDesk: View {
             ZStack(alignment: .topLeading) {
                 Color.clear
                 matrix([["Blind","Freeze","Prvw"],["Fix","Select","Off"],["Temp","Top","On"],
-                        ["<<<","Learn",">>>"],["Go −","Pause","Go +"]], x, y)
+                        ["Time","Learn","Esc"],["Go −","Pause","Go +"]], x, y)
                     .offset(y: y)
-                matrix([["Tools","Setup","Help"],["Assign","Align","Edit"],
+                key("Réseau", x*2, y).offset(x: 4*x)
+                key("Aide", x, y).offset(x: 6*x)
+                matrix([["Assign","Align","Edit"],
                         ["View","Effect","Goto"],["Page","Macro","Preset"],
                         ["Sequ","Cue","Exec"],["Channel","Fixture","Group"]], x, y)
-                    .offset(x: 4*x)
-                matrix([["Time","Esc"],["Edit","⌫"],["Update","Clear"]], x, y)
-                    .offset(y: y*6.15)
+                    .offset(x: 4*x, y: y)
+                key("Clear", x*2, y).offset(y: 6.15*y)
+                key("Clear\nSel.", x*2, y).offset(y: 7.15*y)
+                key("Update", x*2, y).offset(y: 8.15*y)
                 matrix([["7","8","9","+"],["4","5","6","Thru"],
                         ["1","2","3","−"],["0",".","If","At"]], x, y)
                     .offset(x: x*3, y: y*6.15)
-                key("Store", x, y).offset(y: y*9.45)
+                key("Store", x*2, y).offset(y: y*9.45)
                 key("Full", x, y).offset(x: x*3, y: y*10.15)
                 key("Please", x*2, y).offset(x: x*5, y: y*10.15)
                 matrix([["Highlt","Solo","Up"],["Prev","Set","Next"]], x, y)
@@ -208,25 +207,20 @@ struct EncodingDesk: View {
                     .offset(x: x*7.18, y: y*7.35)
                 levelWheel.frame(width: x*2.7, height: y*2.85)
                     .offset(x: 1.12*x, y: 11.6*y)
-                key("List", x, y).offset(y: 13.65*y)
-                key("Clear\nSel.", x, y).offset(y: 10.65*y)
-                key("Page +", x, y).offset(y: 11.65*y)
-                key("Page −", x, y).offset(y: 12.65*y)
-                key(desk.armed ? "Lock" : "Activer", x*2, y).offset(x: x)
-                Circle().fill(writable ? Color.yellow : Color.gray)
-                    .frame(width: x*0.36, height: x*0.36)
-                    .position(x: x/2, y: y/2)
+                key("Page +", x, y*1.6).offset(y: 11.4*y)
+                key("Page −", x, y*1.6).offset(y: 13*y)
+                Text(desk.connectionLabel)
+                    .font(.subheadline.bold()).lineLimit(1).minimumScaleFactor(0.55)
+                    .foregroundStyle(desk.ready ? Color.mint : Color.orange)
+                    .frame(width: 3*x, height: y)
                 VStack(spacing: 0) {
-                    key("Masters", x*1.28, y*1.5)
-                    key("Group", x*1.28, y*1.5, panel: true)
-                    key("Fixture", x*1.28, y*1.5, panel: true)
-                    key("Preset", x*1.28, y*1.5, panel: true)
-                    key("Effect", x*1.28, y*1.5, panel: true)
-                    key("Live\n6", x*1.28, y*1.5)
-                    key("Live\n15", x*1.28, y*1.5)
-                    key("Page\n\(desk.bank.page+1)", x*1.28, y*1.5)
-                    key("Réseau", x*1.28, y*1.5)
-                    key(desk.modeTitle, x*1.28, y*1.5)
+                    key("Masters", x*1.28, y*2)
+                    key("Group", x*1.28, y*2, panel: true)
+                    key("Fixture", x*1.28, y*2, panel: true)
+                    key("Preset", x*1.28, y*2, panel: true)
+                    key("Effect", x*1.28, y*2, panel: true)
+                    key("Live\n6", x*1.28, y*2.5)
+                    key("Live\n15", x*1.28, y*2.5)
                 }
                 .offset(x: x*8.22)
             }
@@ -234,9 +228,9 @@ struct EncodingDesk: View {
         .alert("Mettre le master à zéro ?", isPresented: $blackout) {
             Button("Annuler", role: .cancel) {}
             Button("Mettre à zéro", role: .destructive) {
-                if let strip = mapped, writable { desk.move(strip.id, to: 0) }
+                if masterEnabled { desk.setMaster(0, initial: true) }
             }
-        } message: { Text("Cette action ramène l’exécuteur associé à 0 %. Pour le remonter, utilise le fader.") }
+        } message: { Text("Le Grand Master de la console passera à 0 %. Pour le remonter, utilise le fader Grand.") }
     }
 
     private func matrix(_ rows: [[String]], _ x: CGFloat, _ y: CGFloat) -> some View {
@@ -252,13 +246,12 @@ struct EncodingDesk: View {
     }
 
     private func key(_ title: String, _ w: CGFloat, _ h: CGFloat, panel: Bool = false) -> some View {
-        let local = ["Activer","Lock","Tools","Setup","Help","Réseau","Masters","Live\n6","Live\n15",
-                     "List","Démo","Simulation","onPC","Hors ligne","Page +","Page −","Esc","⌫"]
-        let selected = panel ? library && title.lowercased() == desk.libraryKind :
-            title == "Activer" || (desk.ready && title == desk.modeTitle) || desk.line.split(separator: " ").last.map(String.init) == title
+        let local = ["Aide","Réseau","Masters","Live\n6","Live\n15","Page +","Page −"]
+        let selected = !panel && desk.line.split(separator: " ").last.map(String.init) == title
         let big = title == "Please" || title.first?.isNumber == true
-        let unavailable = title == "B.O." && mapped == nil || title == "Activer" && !desk.ready
-        let shown = title == "Assign" && ["Label", "Appearance"].contains(desk.line) ? desk.line : title
+        let unavailable = (["B.O.", "Masters"].contains(title) && !masterEnabled) || (title == "Page −" && desk.bank.page == 0)
+            || (title == "Page +" && desk.bank.page == 998) || (panel && !desk.ready)
+        let shown = title == "Masters" ? "Grand\nMaster" : title == "Assign" && ["Label", "Appearance"].contains(desk.line) ? desk.line : title
         return Button(shown) {
             if panel {
                 openLibrary(title.lowercased())
@@ -266,35 +259,30 @@ struct EncodingDesk: View {
         }
         .font(.system(size: min(big ? 20 : 15, w * (big ? 0.39 : 0.29)), design: .rounded))
         .buttonStyle(DeskKeyStyle(selected: selected, emphatic: big || title == "Clear"))
-        .disabled(unavailable || (!writable && !local.contains(title) && !panel && !title.hasPrefix("Page\n")))
+        .disabled(unavailable || (!writable && !local.contains(title) && !panel))
         .padding(1.3).frame(width: w, height: h)
     }
 
     private func tap(_ title: String) {
         message = ""
         switch title {
-        case "Tools", "Help": help = true
-        case "Setup", "Réseau", "Démo", "Simulation", "onPC", "Hors ligne": desk.lock(); settings()
-        case "Lock": desk.lock()
-        case "Activer": desk.arm()
+        case "Aide": help = true
+        case "Réseau": desk.lock(); settings()
         case "Masters": showMaster = true
-        case "B.O.": if mapped != nil { blackout = true }
+        case "B.O.": if masterEnabled { blackout = true }
         case "Live\n6": live(6)
         case "Live\n15": live(15)
-        case "List": openLibrary("group")
         case "Clear\nSel.": desk.clearSelection()
         case "Page +", "Page −":
             let next = desk.bank.page + (title == "Page +" ? 1 : -1)
             if (0...998).contains(next) {
-                master = nil
                 desk.select(Bank(page: next, first: desk.bank.first, count: 6))
             }
         case "Please": validate()
         case "Esc": desk.press("Esc"); desk.last = ""
         default:
-            if title.hasPrefix("Page\n") { message = "Page + / Page −"; return }
             let aliases = ["Go −":"GoBack","Go +":"Go","Highlt":"Highlight","Prvw":"Preview",
-                           "Prev":"Previous","Sequ":"Sequence","<<<":"GoBack",">>>":"Go","−":"-"]
+                           "Prev":"Previous","Sequ":"Sequence","−":"-"]
             desk.press(aliases[title] ?? title)
         }
     }
@@ -302,8 +290,9 @@ struct EncodingDesk: View {
     private func validate(targeted: Bool = false) {
         guard writable else { return }
         let line = desk.line
+        if desk.resolveAssignment() { return }
         if DeskLine.editor(line) {
-            guard desk.demo || desk.panelVersion >= 1 else {
+            guard desk.panelVersion >= 1 else {
                 desk.editLocally("")
                 message = "Relais 0.5 requis"
                 return
@@ -319,86 +308,38 @@ struct EncodingDesk: View {
                 confirm = true
             } else { desk.submit(program: true) }
         } else {
-            if desk.demo {
-                let parts = line.split(separator: " ")
-                if parts.count == 2, let first = parts.first, let number = Int(parts[1]),
-                   pools.contains(first.lowercased()), (1...9999).contains(number) {
-                    desk.browse(first.lowercased(), page: min(415, (number-1)/24), category: desk.libraryCategory)
-                    desk.pickNumber(number)
-                    desk.endBrowsing()
-                }
-            }
             desk.submit()
         }
     }
 
-    private var mapped: Strip? {
-        guard let id = master else { return nil }
-        return desk.strips.first { $0.id == id && $0.name == masterName && $0.level != nil }
-    }
+    private var masterEnabled: Bool { writable && desk.directValues && desk.line.isEmpty }
 
-    private var masterSelection: some View {
-        NavigationStack {
-            List {
-                Section {
-                    Button("Aucun exécuteur associé") { master = nil; showMaster = false }
-                    ForEach(desk.strips) { s in
-                        Button {
-                            master = s.id
-                            masterName = s.name
-                            showMaster = false
-                        } label: {
-                            HStack {
-                                Text("Exec \(desk.bank.page+1).\(s.id+1)   \(s.name)")
-                                Spacer()
-                                if s.id == mapped?.id { Image(systemName: "checkmark") }
-                            }
-                        }.disabled(s.level == nil)
+    private var masterFader: some View {
+        VStack(spacing: 4) {
+            Text("Grand").font(.caption.bold()).lineLimit(1).minimumScaleFactor(0.55)
+            Button(desk.masterRequest.map { "\($0) %" } ?? "Régler") { showMaster = true }
+                .buttonStyle(DeskKeyStyle(selected: desk.masterRequest != nil)).frame(height: 44)
+                .accessibilityLabel("Régler le Grand Master")
+                .popover(isPresented: $showMaster) {
+                    ValuePad(title: "Grand Master", hint: "Agit sur toute la console. Le fader affiche la dernière demande, sans retour de niveau MA2.",
+                             whole: true, accepts: { Int($0).map { (0...100).contains($0) } ?? false }) {
+                        if let value = Int($0) { desk.setMaster(value, initial: true) }
                     }
-                } header: {
-                    Text("Exécuteur de la banque visible")
-                } footer: {
-                    Text("Sur onPC, affecte d’abord le Grand Master à un exécuteur. Vérifie son numéro avant de le choisir ici. Le fader et B.O. pilotent uniquement cet exécuteur. L’association est effacée à la déconnexion ou au changement de banque.")
                 }
+            FaderTrack(level: desk.masterRequest.map { Double($0) / 100 }, running: false) {
+                desk.setMaster(Int(($0 * 100).rounded()))
             }
-            .navigationTitle("Grand Master")
-            .toolbar { Button("Fermer") { showMaster = false } }
+            .disabled(desk.masterRequest == nil)
+            Text(desk.masterRequest == nil ? "—" : "Demandé")
+                .font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.55)
         }
-    }
-
-    @ViewBuilder private var masterFader: some View {
-        if let s = mapped, let level = s.level {
-            VStack(spacing: 4) {
-                Button("Exec\n\(s.id+1)") { showMaster = true }
-                    .buttonStyle(DeskKeyStyle(selected: true)).frame(height: 40)
-                Text(String(format: "%.0f%%", level * 100)).monospacedDigit().minimumScaleFactor(0.55).lineLimit(1)
-                MasterSlide(level: level) { desk.move(s.id, to: $0) }
-                    .id(s.id).disabled(!writable)
-                Text("Master").lineLimit(1).minimumScaleFactor(0.55)
-            }
-        } else {
-            Button { showMaster = true } label: {
-                VStack(spacing: 8) {
-                    Text("Grand")
-                    Text("—")
-                    Image(systemName: "plus.circle")
-                    Text("Master")
-                    Capsule().fill(Color(white: 0.28)).frame(width: 4)
-                }
-                .minimumScaleFactor(0.55).lineLimit(1).padding(.vertical, 8)
-            }.buttonStyle(DeskKeyStyle())
-        }
+        .disabled(!masterEnabled)
+        .onChange(of: masterEnabled) { _, enabled in if !enabled { showMaster = false; blackout = false } }
     }
 
     private var levelWheel: some View {
-        AtWheel { level in
-            guard writable else { return }
-            let prefix = desk.line.components(separatedBy: " At ").first ?? ""
-            let selection = prefix.hasPrefix("At ") || prefix == "At" ? "" :
-                prefix.hasSuffix(" At") ? String(prefix.dropLast(3)) : prefix
-            desk.editLocally(DeskLine.appending("At \(level)", to: selection))
-        }
-        .disabled(!writable)
+        DimmerWheel(desk: desk)
+            .disabled(!writable || !desk.line.isEmpty)
         .alert("Commande incomplète", isPresented: $helpEdit) {
             Button("Fermer") {}
         } message: { Text("Précise l’objet et son numéro. Exemples possibles · Store Cue 1, Copy Group 1 At 2, Assign Sequence 1 At Exec 1.3.") }
@@ -464,65 +405,134 @@ private struct ObjectEditor: View {
     }
 }
 
-private struct MasterSlide: View {
-    let level: Double
-    let move: (Double) -> Void
-    @GestureState private var active = false
-    @State private var first: Double?
-    @State private var local = 0.0
+private struct DimmerWheel: View {
+    @ObservedObject var desk: Desk
+    @State private var editing = false
+    @State private var lastStep = 0
+    @GestureState private var dragging = false
 
     var body: some View {
-        GeometryReader { geo in
-            let travel = max(1, geo.size.height - 26)
-            let current = active ? local : level
-            ZStack(alignment: .bottom) {
-                Capsule().fill(Color(white: 0.3)).frame(width: 6)
-                Capsule().fill(ConsolePaint.gold).frame(width: 4, height: travel * current + 13)
-                RoundedRectangle(cornerRadius: 4).fill(Color(white: 0.8))
-                    .overlay(Rectangle().fill(Color.black).frame(height: 2))
-                    .frame(height: 26).offset(y: -travel * current)
-            }
-            .frame(maxWidth: .infinity)
-            .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 1)
-                .updating($active) { _, flag, _ in flag = true }
-                .onChanged { v in
-                    if first == nil { first = level }
-                    local = min(1, max(0, (first ?? level) - Double(v.translation.height / travel)))
-                    move(local)
-                })
-            .onChange(of: active) { _, on in if !on { first = nil } }
+        VStack(spacing: 4) {
+            Button("Dimmer  ·  At") { editing = true }
+                .buttonStyle(DeskKeyStyle()).frame(height: 36)
+                .popover(isPresented: $editing) {
+                    ValuePad(title: "Dimmer", hint: "Niveau de la sélection MA2 · 0 à 100 %",
+                             accepts: { Desk.validDimmer($0) }) {
+                        desk.dimmer($0)
+                    }
+                }
+            Text(desk.fine ? "＋   Fin   −" : "＋   ↕   −")
+                .font(.headline).minimumScaleFactor(0.65)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .foregroundStyle(ConsolePaint.gold)
+                .background(Color.black, in: RoundedRectangle(cornerRadius: 5))
+                .overlay(RoundedRectangle(cornerRadius: 5).stroke(ConsolePaint.gold))
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 3)
+                    .updating($dragging) { _, state, _ in state = true }
+                    .onChanged { event in
+                        let step = Int(-event.translation.height / (desk.fine ? 15 : 3))
+                        let delta = step - lastStep
+                        lastStep = step
+                        if delta != 0 { desk.nudgeDimmer(delta) }
+                    })
+                .onChange(of: dragging) { _, active in if !active { lastStep = 0 } }
+                .accessibilityLabel("Glisser verticalement pour ajuster le dimmer")
         }
+        .onChange(of: desk.armed) { _, armed in if !armed { editing = false } }
     }
 }
 
-private struct AtWheel: View {
-    let update: (Int) -> Void
-    @State private var start: Int?
-    @State private var level = 50
-    @Environment(\.isEnabled) private var enabled
+struct AssignmentMenu: View {
+    @ObservedObject var desk: Desk
+    let target: Assignment
+    @State private var part: Int
+    @State private var function: String
+    @State private var number = ""
+    @State private var objectEditor: String?
+    @Environment(\.dismiss) private var dismiss
+
+    init(desk: Desk, target: Assignment) {
+        self.desk = desk
+        self.target = target
+        _part = State(initialValue: target.key.map { $0 + 1 } ?? 0)
+        _function = State(initialValue: target.function ?? "")
+    }
+
+    private var strip: Strip? { desk.strips.first { $0.id == target.index } }
+    private var options: [String] {
+        part == 0 ? Assignment.objects : part == 4 ? Assignment.faders : Assignment.buttons
+    }
+    private var command: String? { target.command(part: part, function: function, number: number) }
+
     var body: some View {
-        GeometryReader { geo in
-            let diameter = min(geo.size.width, geo.size.height)
-            ZStack {
-                Circle().fill(Color.black).overlay(Circle().stroke(ConsolePaint.gold))
-                Circle().fill(RadialGradient(colors: [.white, .yellow, ConsolePaint.gold, .black],
-                                            center: UnitPoint(x: 0.34, y: 0.3), startRadius: 2, endRadius: diameter * 0.48))
-                    .padding(diameter * 0.19)
-                Text("At \(level)").bold().foregroundStyle(Color.black).minimumScaleFactor(0.6)
-            }
-            .frame(width: diameter, height: diameter)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .opacity(enabled ? 1 : 0.5)
-            .gesture(DragGesture(minimumDistance: 1)
-                .onChanged { v in
-                    guard enabled else { return }
-                    if start == nil { start = level }
-                    level = min(100, max(0, (start ?? level) - Int(v.translation.height / 2)))
-                    update(level)
+        NavigationStack {
+            Form {
+                Section {
+                    Picker("Cible", selection: $part) {
+                        Text("Objet").tag(0)
+                        Text("Haut").tag(3)
+                        Text("Milieu").tag(2)
+                        Text("Bas").tag(1)
+                        Text("Fader").tag(4)
+                    }
+                    .pickerStyle(.segmented)
+                    .onChange(of: part) { _, _ in function = ""; number = "" }
+                    if (1...3).contains(part), let strip {
+                        LabeledContent("Bouton \(part)", value: strip.keys[part-1].title.isEmpty ? "—" : strip.keys[part-1].title)
+                    }
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 3)) {
+                        ForEach(options, id: \.self) { option in
+                            Button(option) { function = option }
+                                .buttonStyle(DeskKeyStyle(selected: option == function))
+                                .frame(height: 44)
+                        }
+                    }
+                    if part == 0 {
+                        TextField("Numéro de l’objet", text: $number)
+                            .keyboardType(.numberPad).textFieldStyle(.roundedBorder)
+                    }
+                } header: {
+                    Text(strip.flatMap { $0.name.isEmpty ? nil : $0.name } ?? "Exécuteur \(target.id)")
                 }
-                .onEnded { _ in start = nil })
+                Section {
+                    Button("Renommer") { objectEditor = "Label" }
+                    Button("Couleur") { objectEditor = "Appearance" }
+                } header: {
+                    Text("Présentation")
+                } footer: {
+                    Text("Les fonctions disponibles dépendent de l’objet dans MA2.")
+                }
+            }
+            .safeAreaInset(edge: .bottom) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(command ?? "Choisis une affectation").font(.body.monospaced()).lineLimit(2)
+                    Text("Appliquer remplace l’affectation de la cible.").font(.caption).foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding().background(.bar)
+            }
+            .navigationTitle("Assign · Exec \(target.id)")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Fermer") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Appliquer") {
+                        desk.applyAssignment(target, part: part, function: function, number: number)
+                    }
+                    .disabled(command == nil || strip == nil || !desk.armed || !desk.ready)
+                }
+            }
+            .sheet(isPresented: Binding(get: { objectEditor != nil }, set: { if !$0 { objectEditor = nil } })) {
+                let edit = (objectEditor ?? "Label") + " Executor " + target.id
+                ObjectEditor(command: edit) { suffix in
+                    guard desk.ready, desk.armed, desk.assignment?.id == target.id, strip != nil else { return }
+                    desk.line = edit + " " + suffix
+                    desk.submit(program: true)
+                    desk.assignment = nil
+                }
+            }
         }
-        .accessibilityLabel("Préparer un niveau At à valider avec Please")
+        .presentationDetents([.large])
     }
 }

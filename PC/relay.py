@@ -28,6 +28,10 @@ COMMAND = re.compile(
 NUMBER = r"[0-9]{1,5}(?:\.[0-9]{1,5}){0,2}"
 OBJECT = r"(?:Group|Preset|Exec|Executor|Sequence|Cue|Effect|View)"
 PERCENT = r"(?:100|[0-9]{1,2})"
+ASSIGN_FUNCTION = re.compile(
+    r"Assign (?:(?:Go|GoBack|Pause|Off|On|Flash|Toggle|Temp|Load|Goto|Top|Fix|Learn|Black|ToFull|ToZero|Empty) ExecButton[123]"
+    r"|(?:Master|Rate|Speed|Crossfade|CrossfadeA|CrossfadeB|StepFade|MasterFade|TempFade|Empty) Fader"
+    r"|Macro [1-9][0-9]{0,4} At Executor) ([1-9][0-9]{0,2})\.([1-9][0-9]?)")
 PROGRAM = re.compile(
     rf"(?:(?:Store|Update|Delete) {OBJECT} {NUMBER}|Update|Macro {NUMBER}|"
     rf'Label (?:{OBJECT}|Fixture|Channel|Macro) {NUMBER} "[\w .()+’\'-]{{1,48}}"|'
@@ -64,7 +68,9 @@ class Link:
         self.group = None
         self.encoders = []
         self.next_read = 0
-        self.encoder_support = True
+        self.preset_type = None
+        self.follow_page = None
+        self.revision = 0
         self.surface = Surface(console)
         self.armed = False
         self.using_keys = False
@@ -77,12 +83,19 @@ class Link:
     async def release(self):
         for key in list(self.held):
             await self.console.key(*key, False)
-            self.held.remove(key)
+            self.held.discard(key)
 
     async def handle(self, address, args):
         if address == "/wing/ping" and not args:
             return
+        if address == "/wing/follow":
+            if len(args) == 1 and type(args[0]) is int and 0 <= args[0] <= 415:
+                self.follow_page = args[0]
+                self.surface.browse([])
+                self.next_read = 0
+            return
         if address == "/wing/browse":
+            self.follow_page = None
             previous = self.surface.view
             self.surface.browse(args)
             view = self.surface.view
@@ -92,6 +105,7 @@ class Link:
                 self.next_read = 0
             return
         if address == "/wing/group" and len(args) == 1 and args[0] in GROUPS:
+            self.revision += 1
             self.group = args[0]
             self.encoders = []
             self.next_read = 0
@@ -105,7 +119,7 @@ class Link:
                 and args[3] == 0 and tuple(args[:3]) in self.held):
             key = tuple(args[:3])
             await self.console.key(*key, False)
-            self.held.remove(key)
+            self.held.discard(key)
             return
         if address == "/wing/bank" and len(args) == 3 and all(type(x) is int for x in args):
             bank = Bank(*args)
@@ -124,25 +138,53 @@ class Link:
             return
         if not self.armed:
             return
+        if address == "/wing/master":
+            if len(args) == 1 and type(args[0]) is int and 0 <= args[0] <= 100:
+                await self.surface.command(f"SpecialMaster 2.1 At {args[0]}")
+            return
+        if address == "/wing/value" and len(args) == 3:
+            group, token, number = args
+            if (group == self.group and isinstance(token, str)
+                    and re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_ .-]{0,62}", token)
+                    and any(item["token"] == token for item in self.encoders)
+                    and self.surface.layer in (None, "Value") and isinstance(number, str)
+                    and re.fullmatch(r"-?[0-9]{1,5}(?:\.[0-9]{1,3})?", number)
+                    and abs(float(number)) <= 65535
+                    and (group != "Dimmer" or 0 <= float(number) <= 100)):
+                await self.surface.command(f'Attribute "{token}" At {number}')
+                self.next_read = 0
+            return
         if address == "/wing/press":
             if (len(args) == 1 and isinstance(args[0], str) and args[0] in PANEL_KEYS
                     and hasattr(self.console, "press")):
                 await self.console.press(args[0])
                 self.using_keys = args[0] not in ("ESC", "ENTER")
-                await asyncio.sleep(.020)
                 self.next_read = 0
             return
+        if address == "/wing/selectPreset":
+            if (self.follow_page is not None and len(args) == 1
+                    and type(args[0]) is int and args[0] in range(10)):
+                self.follow_page = 0
+                self.surface.browse([])
+                self.revision += 1
+                self.encoders, self.preset_type, self.next_read = [], None, 0
+                await self.surface.command(f"PT {args[0]}")
+                await self.surface.set_layer("Value")
+            return
         if address == "/wing/selectGroup" and len(args) == 1 and args[0] in GROUPS:
+            self.revision += 1
             await self.surface.command(f"PT {GROUPS.index(args[0]) + 1}")
             await self.surface.set_layer("Value")
             self.group, self.encoders, self.next_read = args[0], [], 0
             return
         if address == "/wing/layer" and len(args) == 1 and args[0] in LAYERS:
+            self.revision += 1
             await self.surface.set_layer(args[0])
-            self.next_read = 0
+            self.encoders, self.next_read = [], 0
             return
         if address in ("/wing/pick", "/wing/number", "/wing/clearSelection"):
-            if await self.surface.choose(address, args):
+            if await self.surface.choose(address, args, following=self.follow_page is not None):
+                self.revision += 1
                 self.encoders, self.next_read = [], 0
             return
         if address == "/wing/turn" and len(args) == 4:
@@ -156,7 +198,13 @@ class Link:
         if address in ("/wing/command", "/wing/program") and len(args) == 1:
             line = args[0]
             syntax = PROGRAM if address == "/wing/program" else COMMAND
-            if isinstance(line, str) and len(line) <= 120 and syntax.fullmatch(line):
+            if not isinstance(line, str) or len(line) > 120:
+                return
+            assignment = ASSIGN_FUNCTION.fullmatch(line) if address == "/wing/program" else None
+            if assignment:
+                if int(assignment[1]) != self.bank.page + 1 or int(assignment[2]) - 1 not in self.strips:
+                    return
+            if assignment or syntax.fullmatch(line):
                 await self.cancel_line()
                 await self.console.send(requestType="command", command=line.replace("−", "-"), maxRequests=0)
             return
@@ -183,7 +231,7 @@ class Link:
                 self.held.add(key)
             await self.console.key(*key, bool(down))
             if not down:
-                self.held.remove(key)
+                self.held.discard(key)
 
     async def feedback(self, writer):
         while True:
@@ -191,20 +239,32 @@ class Link:
             if bank:
                 # Associate only requests sent before this particular console read.
                 requested = self.requested
-                strips = await self.console.read(bank)
+                try:
+                    strips = await self.console.read(bank)
+                except TimeoutError:
+                    # A dropped playback reply can recover without a new Web Remote login.
+                    await self.release()
+                    strips = await self.console.read(bank)
                 group = self.group
+                revision = self.revision
                 now = asyncio.get_running_loop().time()
-                if group and now >= self.next_read and self.encoder_support:
+                if group and now >= self.next_read:
+                    retry = .18
                     try:
                         active, wheels = await asyncio.wait_for(self.console.wheels(group), .26)
+                        preset = getattr(self.console, "preset_type", None)
                     except (TimeoutError, KeyError, TypeError, AttributeError):
-                        # A missing optional response must not block playback.
-                        self.encoder_support = False
-                        active, wheels = group, []
-                    if group == self.group:
+                        active, wheels, preset, retry = group, [], None, .75
+                    if revision == self.revision:
                         self.group = active
                         self.encoders = wheels
-                        self.next_read = now + .18
+                        self.preset_type = preset
+                        self.next_read = now + retry
+                if self.follow_page is not None:
+                    view = (("preset", self.follow_page, self.preset_type)
+                            if self.preset_type is not None else None)
+                    if self.surface.view != view:
+                        self.surface.browse(view)
                 await self.surface.refresh()
                 if self.bank is bank:
                     self.strips = strips
@@ -213,7 +273,8 @@ class Link:
                     state["panelVersion"] = 1
                     if hasattr(self.console, "press"):
                         state.update(keyText=self.console.key_text, textRevision=self.console.text_revision)
-                    state.update(group=self.group, encoders=self.encoders,
+                    state.update(group=self.group, encoders=self.encoders, followPresets=True,
+                                 presetType=self.preset_type, directValues=True,
                                  library=self.surface.snapshot(), layer=self.surface.layer,
                                  simulated=getattr(self.console, "simulated", False))
                     writer.write(frame("/wing/state", json.dumps(state, allow_nan=False)))
@@ -245,9 +306,15 @@ class Relay:
         self.active = False
         self.clients = set()
         self.last_feedback = 0.0
+        self.current_type = None
+        self.changes = 0
 
     def observe(self, data):
         self.last_feedback = asyncio.get_running_loop().time()
+        current = data.get("presetType")
+        if current is not None and self.current_type not in (None, current):
+            self.changes += 1
+        self.current_type = current
         if self.monitor:
             self.monitor(data)
 
@@ -268,6 +335,7 @@ class Relay:
                 return
             self.active = accepted = True
             self.last_feedback = 0.0
+            self.current_type, self.changes = None, 0
             self.status("iPad connecté · ouverture de session…")
             async with self.factory() as console:
                 self.status("Simulation · iPad connecté" if getattr(console, "simulated", False)

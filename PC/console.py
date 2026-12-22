@@ -8,6 +8,21 @@ from dataclasses import dataclass
 from websockets.asyncio.client import connect
 
 GROUPS = ("Dimmer", "Position", "Gobo", "Color", "Beam", "Focus", "Control", "Shapers", "Video")
+TYPES = ("All", *GROUPS)
+
+
+def selected(value):
+    return value is True or value == 1 or value == "1"
+
+
+def preset_index(preset):
+    names = {str(preset.get(field, "")).strip().casefold() for field in ("np", "n", "p")}
+    return next((index for index, name in enumerate(TYPES) if name.casefold() in names), None)
+
+
+def category(value):
+    raw = str(value).strip()
+    return int(raw) if len(raw) == 1 and raw in "0123456789" else None
 
 
 def decode_encoders(packet, group):
@@ -15,18 +30,19 @@ def decode_encoders(packet, group):
     for preset in packet.get("pre") or []:
         if not isinstance(preset, dict):
             continue
-        names = {str(preset.get(field, "")).casefold() for field in ("np", "n", "p")}
-        if group.casefold() not in names:
+        index = preset_index(preset)
+        if index is None or group.casefold() != TYPES[index].casefold():
             continue
         result = []
         features = [f for f in preset.get("fea") or [] if isinstance(f, dict)]
-        for feature in sorted(features, key=lambda f: not f.get("s")):
+        for feature in sorted(features, key=lambda f: not selected(f.get("s"))):
             for attr in (feature or {}).get("att") or []:
                 name = (attr or {}).get("n")
                 if not isinstance(name, str) or not name or any(e["token"] == name for e in result):
                     continue
+                value = attr.get("t")
                 result.append(dict(id=len(result), token=name, name=str(attr.get("np") or name),
-                                   value=str(attr.get("t") or "—")))
+                                   value="—" if value in ("", None) else str(value)))
                 if len(result) == 4:
                     return result
         return result
@@ -69,9 +85,9 @@ class Bank:
                         keys = []
                         for number in range(1, 4):
                             key = block.get(f"button{number}") or {}
-                            keys.append(dict(title=str(key.get("t") or ""), active=bool(key.get("s"))))
+                            keys.append(dict(title=str(key.get("t") or ""), active=selected(key.get("s"))))
                         strips[index] = dict(id=index, name=str((item.get("tt") or {}).get("t") or ""),
-                                             running=bool(item.get("isRun")), level=level,
+                                             running=selected(item.get("isRun")), level=level,
                                              low=low, high=high, keys=keys)
         if not strips:
             raise ValueError("Aucun exécuteur lisible sur cette page")
@@ -87,6 +103,8 @@ class Console:
         self.session = 0
         self.key_text = ""
         self.text_revision = 0
+        self.preset_type = None
+        self.last_release = 0.0
 
     async def send(self, **fields):
         # MA2 3.9.63 ignores requestType with spaced JSON separators.
@@ -115,6 +133,10 @@ class Console:
 
     async def press(self, name):
         # Match the down/up semantics of the MA2 Web Remote keypad.
+        loop = asyncio.get_running_loop()
+        remaining = self.last_release + .020 - loop.time()
+        if remaining > 0:
+            await asyncio.sleep(remaining)
         values = (0,) if name in ("NEXT", "PREV") else (1,) if name == "SET" else (1, 0)
         options = {"autoSubmit": True} if name in ("SET", "HIGH", "SOLO") else {}
         async def event(value):
@@ -126,6 +148,7 @@ class Console:
                 await asyncio.sleep(.030)
             finally:
                 await event(0)
+                self.last_release = loop.time()
 
     async def __aenter__(self):
         if self.user.casefold() == "administrator":
@@ -158,13 +181,26 @@ class Console:
         return bank.decode(await self.response("playbacks"))
 
     async def wheels(self, group):
+        self.preset_type = None
         await self.send(requestType="presetTypes", type="full", maxRequests=1)
         packet = await self.response("presetTypes")
-        for preset in packet.get("pre") or []:
-            if isinstance(preset, dict) and preset.get("s"):
-                label = str(preset.get("np") or preset.get("n") or "")
-                group = next((name for name in GROUPS if name.lower() == label.lower()), label or group)
-                break
+        active = {preset_index(p) for p in packet.get("pre") or []
+                  if isinstance(p, dict) and selected(p.get("s"))}
+        index = active.pop() if len(active) == 1 else None
+        if index is None:
+            index = category(packet.get("presetType"))
+        if index is None:
+            # With no selected fixtures some versions only expose the current type on the pool.
+            with suppress(TimeoutError):
+                async with asyncio.timeout(.12):
+                    await self.send(requestType="pool", pool="preset", itemsOffset=0,
+                                    itemsCount=1, maxRequests=1)
+                    pool = await self.response("pool")
+                    if pool.get("pool") == "preset":
+                        index = category(pool.get("presetType"))
+        self.preset_type = index
+        if index is not None:
+            group = TYPES[index]
         return group, decode_encoders(packet, group)
 
     async def turn(self, token, steps, fine):

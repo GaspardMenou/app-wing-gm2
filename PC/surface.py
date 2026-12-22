@@ -67,7 +67,7 @@ class Surface:
             await self.command("Layer " + layer)
             self.layer = layer
 
-    async def choose(self, address, args):
+    async def choose(self, address, args, *, following=False):
         if address == "/wing/clearSelection" and not args:
             await self.command("ClearSelection")
             self.refresh_at = 0
@@ -88,7 +88,7 @@ class Surface:
         if kind == "effect":
             await self.set_layer("EffectSpeed")
         elif kind == "preset":
-            if category:
+            if category and not following:
                 await self.command(f"PT {category}")
             await self.set_layer("Value")
         self.refresh_at = 0
