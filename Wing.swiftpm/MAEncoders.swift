@@ -14,47 +14,37 @@ struct MAEncoders: View {
         GeometryReader { area in
             let h = area.size.height
             let gap = max(2, h * 0.015)
-            let lamp = area.size.width * 0.05
             let fontSize = min(15, max(10, area.size.width / 60))
-            HStack(alignment: .top, spacing: 0) {
-                Circle()
-                    .fill(RadialGradient(colors: [.white, .yellow, MAWheel.gold, .black],
-                                         center: .init(x: 0.34, y: 0.29), startRadius: 0, endRadius: lamp * 0.49))
-                    .frame(width: lamp * 0.61, height: lamp * 0.61)
-                    .frame(width: lamp, height: max(30, h * 0.18))
-                    .opacity(writable ? 1 : 0.3)
-                    .accessibilityHidden(true)
-                VStack(spacing: gap) {
-                    HStack(spacing: gap) {
-                        ForEach(groups.indices, id: \.self) { i in
-                            groupKey(i, size: fontSize)
-                        }
+            VStack(spacing: gap) {
+                HStack(spacing: gap) {
+                    ForEach(groups.indices, id: \.self) { i in
+                        groupKey(i, size: fontSize)
                     }
-                    .frame(height: max(30, h * 0.18))
-                    .disabled(!writable)
-                    HStack(spacing: gap * 0.75) {
-                        layerMenu
-                            .frame(width: area.size.width * 0.155)
-                        ForEach(layers.prefix(7), id: \.self) { layer in
-                            layerKey(layer)
-                        }
-                        Button { desk.fine.toggle() } label: {
-                            keyFace(fine ? "Fin\n÷5" : "Fin", active: fine)
-                        }
-                        .accessibilityLabel("Réglage fin")
-                        .accessibilityValue(fine ? "Activé" : "Désactivé")
+                }
+                .frame(height: max(30, h * 0.18))
+                .disabled(!writable)
+                HStack(spacing: gap * 0.75) {
+                    layerMenu
+                        .frame(width: area.size.width * 0.155)
+                    ForEach(layers.prefix(7), id: \.self) { layer in
+                        layerKey(layer)
                     }
-                    .frame(height: max(28, h * 0.165))
-                    HStack(spacing: gap) {
-                        ForEach(0..<4, id: \.self) { slot in
-                            let item = desk.encoders.indices.contains(slot) ? desk.encoders[slot] : nil
-                            MAWheel(item: item, fine: fine, labelHeight: max(40, h * 0.2), gap: gap,
-                                    editable: editable, edit: { editing = item }) { delta in
-                                if let item { desk.turn(item.id, steps: delta, fine: fine) }
-                            }
-                            .id("\(slot):\(item?.token ?? ""):\(desk.encoderGroup):\(desk.layer):\(fine):\(writable)")
-                            .disabled(!writable || item == nil)
+                    Button { desk.fine.toggle() } label: {
+                        keyFace(fine ? "Fin\n÷5" : "Fin", active: fine)
+                    }
+                    .accessibilityLabel("Réglage fin")
+                    .accessibilityValue(fine ? "Activé" : "Désactivé")
+                }
+                .frame(height: max(28, h * 0.165))
+                HStack(spacing: gap) {
+                    ForEach(0..<4, id: \.self) { slot in
+                        let item = desk.encoders.indices.contains(slot) ? desk.encoders[slot] : nil
+                        MAWheel(item: item, fine: fine, labelHeight: max(40, h * 0.2), gap: gap,
+                                editable: editable, edit: { editing = item }) { delta in
+                            if let item { desk.turn(item.id, steps: delta, fine: fine) }
                         }
+                        .id("\(slot):\(item?.token ?? ""):\(desk.encoderGroup):\(desk.layer):\(fine):\(writable)")
+                        .disabled(!writable || item == nil)
                     }
                 }
             }

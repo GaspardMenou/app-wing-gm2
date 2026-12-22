@@ -11,7 +11,7 @@ let package = Package(
             targets: ["AppModule"],
             bundleIdentifier: "fr.gaspardmenou.wing",
             displayVersion: "0.5.2",
-            bundleVersion: "9",
+            bundleVersion: "10",
             appIcon: .asset("AppIcon"),
             accentColor: .presetColor(.orange),
             supportedDeviceFamilies: [.pad],
