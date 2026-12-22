@@ -15,6 +15,7 @@ private let panel = Color(white: 0.105)
 struct Surface: View {
     @StateObject private var desk = Desk()
     @State private var setup = false
+    @State private var library = false
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
@@ -52,6 +53,9 @@ struct Surface: View {
         .background(Color(white: 0.045).ignoresSafeArea())
         .tint(amber)
         .sheet(isPresented: $setup) { ConnectionSheet(desk: desk) }
+        .sheet(isPresented: $library, onDismiss: { desk.endBrowsing() }) {
+            LibraryView(desk: desk)
+        }
         .onChange(of: phase) { _, value in
             if value != .active {
                 if desk.connected { desk.close("Session suspendue") } else { desk.lock() }
@@ -94,8 +98,14 @@ struct Surface: View {
                 desk.select(Bank(page: $0, first: bank.first, count: bank.count))
             }), in: 0...998).frame(width: 205)
             Spacer()
+            Button { library = true } label: {
+                Label("Sélection", systemImage: "square.grid.3x3")
+                    .frame(minHeight: 32)
+            }
+            .buttonStyle(.bordered)
             Text(desk.demo ? "DÉMO  /  Hors réseau" : desk.armed ? "COMMANDES ACTIVES" : "LECTURE SEULE")
                 .font(.caption.bold()).foregroundStyle(desk.armed ? amber : mint)
+                .lineLimit(1).minimumScaleFactor(0.7)
             Spacer()
             Stepper("Exec \(bank.first + 1) – \(bank.first + bank.count)", value: Binding(get: {
                 bank.first / bank.count
