@@ -302,7 +302,11 @@ struct ConnectionSheet: View {
     @ObservedObject var desk: Desk
     @StateObject private var discovery = Discovery()
     @State private var selected: NWEndpoint?
+    @State private var previousTarget: NWEndpoint?
     @State private var manual = false
+    @State private var editingIP = false
+    @State private var revealed = false
+    @State private var pasteError = false
     @AppStorage("relay") private var ip = ""
     @State private var code = ""
     @Environment(\.dismiss) private var dismiss
@@ -312,51 +316,179 @@ struct ConnectionSheet: View {
             guard let address = IPv4Address(ip) else { return nil }
             return .hostPort(host: .ipv4(address), port: 9072)
         }
-        if let selected { return discovery.services.contains(selected) ? selected : nil }
-        return discovery.services.count == 1 ? discovery.services.first : nil
+        let services = discovery.services
+        if services.count == 1 { return services.first }
+        if let selected, services.contains(selected) { return selected }
+        return nil
     }
+
+    private var current: Binding<String> { editingIP ? $ip : $code }
+    private var canConnect: Bool { target != nil && code.count == 8 }
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
-                    if !manual {
-                        if discovery.services.isEmpty { Text(discovery.hint).foregroundStyle(.secondary) }
-                        ForEach(discovery.services, id: \.self) { endpoint in
-                            Button {
-                                selected = endpoint
-                            } label: {
-                                HStack {
-                                    Label(endpoint.relayName, systemImage: "desktopcomputer")
-                                    Spacer()
-                                    if target == endpoint { Image(systemName: "checkmark.circle.fill") }
-                                }
-                            }
+            HStack(alignment: .top, spacing: 18) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        relayPicker
+                        entry(isIP: false)
+                        Text(desk.status).font(.subheadline).foregroundStyle(mint)
+                        if desk.connected {
+                            Button("Déconnecter", role: .destructive) { desk.close(); dismiss() }
+                                .buttonStyle(.bordered)
                         }
+                        Text("Utilise un réseau de régie privé. Les échanges OSC ne sont pas chiffrés.")
+                            .font(.footnote).foregroundStyle(.secondary)
                     }
-                    Toggle("Saisir l’adresse IP", isOn: $manual)
-                    if manual { TextField("IPv4 du PC", text: $ip).keyboardType(.numbersAndPunctuation) }
-                    SecureField("Code à 8 chiffres", text: $code).keyboardType(.numberPad)
-                    Button("Se connecter en lecture seule") {
-                        guard let target else { return }
-                        desk.connect(endpoint: target, code: code)
-                        dismiss()
-                    }.disabled(code.count != 8 || target == nil)
-                } header: { Text("Relais Windows") } footer: {
-                    Text("Lance WingRelay sur le PC. Utilise uniquement un réseau de régie privé. Les échanges OSC ne sont pas chiffrés.")
                 }
-                Section {
-                    Text(desk.status)
-                    if desk.connected {
-                        Button("Déconnecter", role: .destructive) { desk.close(); dismiss() }
-                    }
-                    Button("Passer en démo") { desk.simulate(); dismiss() }
+                VStack(spacing: 8) {
+                    keypad
+                    HStack {
+                        PasteButton(payloadType: String.self) { values in
+                            if let text = values.first { paste(text) }
+                        }
+                        Spacer()
+                        Button("Effacer") { current.wrappedValue = ""; pasteError = false }
+                            .disabled(current.wrappedValue.isEmpty)
+                    }.frame(minHeight: 44)
                 }
-            }.navigationTitle("Connexion")
-                .onAppear { discovery.start() }
-                .onDisappear { discovery.stop() }
-                .onChange(of: target) { _, _ in code = "" }
-                .toolbar { Button("Fermer") { dismiss() } }
+                .frame(maxWidth: .infinity, maxHeight: 390)
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 10)
+            .safeAreaInset(edge: .bottom) {
+                Button {
+                    guard canConnect, let target else { return }
+                    desk.connect(endpoint: target, code: code)
+                    dismiss()
+                } label: {
+                    Label("Se connecter en lecture seule", systemImage: "lock")
+                        .frame(maxWidth: .infinity, minHeight: 36)
+                }
+                .buttonStyle(.borderedProminent).foregroundStyle(Color.black)
+                .disabled(!canConnect)
+                .padding(.horizontal, 18).padding(.bottom, 10)
+            }
+            .navigationTitle("Connexion")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Fermer") { dismiss() } }
+                ToolbarItem(placement: .primaryAction) { Button("Démo") { desk.simulate(); dismiss() } }
+            }
+            .onAppear { discovery.start() }
+            .onDisappear { discovery.stop() }
+            .onChange(of: manual) { _, value in
+                editingIP = value
+                pasteError = false
+            }
+            .onChange(of: target) { _, next in
+                // Bonjour can temporarily withdraw the same service during a refresh.
+                guard let next else { return }
+                if let previousTarget, previousTarget != next { code = ""; revealed = false }
+                previousTarget = next
+            }
         }
+        .tint(amber)
+    }
+
+    @ViewBuilder private var relayPicker: some View {
+        Picker("Relais Windows", selection: $manual) {
+            Text("Bonjour").tag(false)
+            Text("Adresse IP").tag(true)
+        }.pickerStyle(.segmented)
+        if manual {
+            entry(isIP: true)
+            if !ip.isEmpty && target == nil {
+                Text("Adresse IPv4 incomplète ou incorrecte.").font(.caption).foregroundStyle(amber)
+            }
+        } else if discovery.services.isEmpty {
+            Text(discovery.hint).font(.subheadline).foregroundStyle(.secondary)
+        } else {
+            if target == nil { Text("Sélectionne le PC de régie.").font(.subheadline) }
+            ForEach(discovery.services, id: \.self) { endpoint in
+                Button {
+                    selected = endpoint
+                } label: {
+                    HStack {
+                        Label(endpoint.relayName, systemImage: "desktopcomputer").lineLimit(2)
+                        Spacer()
+                        if target == endpoint { Image(systemName: "checkmark.circle.fill") }
+                    }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }.foregroundStyle(target == endpoint ? mint : Color.white)
+            }
+        }
+    }
+
+    private func entry(isIP: Bool) -> some View {
+        let focused = isIP == editingIP
+        let digits = revealed ? code : String(repeating: "•", count: code.count)
+        return HStack {
+            Button {
+                editingIP = isIP
+                pasteError = false
+            } label: {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(isIP ? "IPv4 du PC" : "Code iPad · \(code.count)/8")
+                        .font(.caption.bold()).foregroundStyle(focused ? amber : Color.secondary)
+                    Text(isIP ? (ip.isEmpty ? "192.168.1.10" : ip) : digits + String(repeating: "–", count: 8 - code.count))
+                        .monospaced().font(.title3).lineLimit(1).minimumScaleFactor(0.65)
+                        .foregroundStyle(isIP && ip.isEmpty ? Color.secondary : Color.white)
+                }
+                .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            if !isIP {
+                Button { revealed.toggle() } label: {
+                    Image(systemName: revealed ? "eye.slash" : "eye").frame(width: 44, height: 44)
+                }.accessibilityLabel(revealed ? "Masquer le code" : "Afficher le code")
+            }
+        }
+        .padding(9).background(panel, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(focused ? amber : .clear).allowsHitTesting(false))
+    }
+
+    private var keypad: some View {
+        VStack(spacing: 7) {
+            Text(pasteError ? "Collage invalide" : editingIP ? "Saisir l’adresse IP" : "Saisir le code du PC")
+                .font(.subheadline.bold()).foregroundStyle(pasteError ? amber : Color.secondary)
+            ForEach(0..<4, id: \.self) { row in
+                HStack(spacing: 7) {
+                    ForEach(0..<3, id: \.self) { column in
+                        padKey(["1","2","3","4","5","6","7","8","9",".","0","⌫"][row * 3 + column])
+                    }
+                }
+            }
+        }
+    }
+
+    private func padKey(_ symbol: String) -> some View {
+        let input = current.wrappedValue
+        let dot = symbol == "."
+        let erase = symbol == "⌫"
+        let disabled = erase ? input.isEmpty : input.count >= (editingIP ? 15 : 8)
+            || (dot && (!editingIP || input.isEmpty || input.hasSuffix(".") || input.filter { $0 == "." }.count >= 3))
+        return Button {
+            pasteError = false
+            if erase { current.wrappedValue = String(current.wrappedValue.dropLast()) }
+            else if current.wrappedValue.count < (editingIP ? 15 : 8) { current.wrappedValue += symbol }
+        } label: {
+            Text(symbol).font(.title2.monospacedDigit().bold())
+                .frame(maxWidth: .infinity, minHeight: 44, maxHeight: .infinity)
+                .foregroundStyle(disabled ? Color.secondary : erase ? amber : Color.white)
+                .background(panel, in: RoundedRectangle(cornerRadius: 9))
+                .contentShape(Rectangle())
+        }
+        .disabled(disabled)
+        .accessibilityLabel(erase ? "Supprimer le dernier caractère" : symbol)
+    }
+
+    private func paste(_ text: String) {
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let valid = editingIP ? IPv4Address(value) != nil
+            : value.count == 8 && value.allSatisfy { $0.isASCII && $0.isNumber }
+        pasteError = !valid
+        if valid { current.wrappedValue = value }
     }
 }
