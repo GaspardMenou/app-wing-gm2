@@ -83,10 +83,14 @@ class Windows:
         finally:
             self.kernel.CloseHandle(handle)
 
-    def busy(self):
-        # Refuse chords with physical modifiers, mouse buttons or shortcut keys held.
-        return any(self.ui.GetAsyncKeyState(key) & 0x8000
-                   for key in (1, 2, 4, 0x10, 0x11, ALT, 0x5B, 0x5C, A, S, ESC))
+    def blocker(self):
+        # Report only the group of conflicting inputs, never the physical key.
+        for reason, keys in (("pointerHeld", (1, 2, 4)),
+                             ("modifierHeld", (0x10, 0x11, ALT, 0x5B, 0x5C)),
+                             ("shortcutHeld", (A, S, ESC))):
+            if any(self.ui.GetAsyncKeyState(key) & 0x8000 for key in keys):
+                return reason
+        return None
 
     def batch(self, gesture):
         inputs = (_Input * len(gesture))()
@@ -106,8 +110,8 @@ def dispatch(action, enabled, desktop):
     if not target or desktop.executable(target[1]) != "gma2onpc.exe":
         return "foreground"
     batch = desktop.batch(SHORTCUTS[action])
-    if desktop.busy():
-        return "busy"
+    if blocker := desktop.blocker():
+        return blocker
     # No delayed taps or retries. Recheck user consent and focus immediately
     # before the one indivisible batch of down/up events.
     if not enabled():

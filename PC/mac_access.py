@@ -63,6 +63,11 @@ async def diagnostics(relay):
         if hasattr(relay, "sessions"):
             result.update(sessions=relay.sessions, delays=relay.gaps, keepalives=relay.keepalives,
                           lastFailure=relay.last_failure)
+        # Only a fixed result code, no command, input, window title or show data.
+        outcome = getattr(relay, "mouse_result", None)
+        if outcome in ("sent", "foreground", "failed", "disabled", "stale", "executorHeld",
+                       "webLine", "cooldown", "pointerHeld", "modifierHeld", "shortcutHeld"):
+            result["mouseResult"] = outcome
         return result
     try:
         async with asyncio.timeout(5):

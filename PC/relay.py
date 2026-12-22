@@ -184,14 +184,19 @@ class Link:
                 result = "disabled"
             elif not any(t == ticket and now < expiry for t, expiry in self.mouse_window):
                 result = "stale"
-            elif (self.held or getattr(self.console, "key_text", "")
-                  or (action != "Esc" and now < self.mouse_after)):
-                result = "busy"
+            elif self.held:
+                result = "executorHeld"
+            # Playback replies can retain text from a previous Web Remote
+            # command. It isn't the local onPC line. Protect only a live edit.
+            elif self.using_keys and getattr(self.console, "key_text", ""):
+                result = "webLine"
+            elif action != "Esc" and now < self.mouse_after:
+                result = "cooldown"
             else:
                 self.mouse_window.clear()
                 result = onpc_keys.shortcut(action, self.mouse_enabled)
                 if result == "sent":
-                    self.mouse_after = now + .35
+                    self.mouse_after = 0 if action == "Esc" else now + .35
             self.mouse_receipt = dict(id=request_id, result=result)
             return
         if address == "/wing/assign":
@@ -426,11 +431,13 @@ class Relay:
         self.gaps = 0
         self.keepalives = 0
         self.last_failure = None
+        self.mouse_result = None
         self._epoch = 0
 
     def observe(self, data):
         now = asyncio.get_running_loop().time()
         self.keepalives = data.get("keepalives", 0)
+        self.mouse_result = (data.get("mouseReceipt") or {}).get("result")
         epoch = data.get("controlEpoch", 0)
         if (self.last_feedback and now - self.last_feedback > .8) or epoch != self._epoch:
             self.gaps += 1
@@ -460,6 +467,7 @@ class Relay:
                 return
             self.active = accepted = True
             self.sessions += 1
+            self.mouse_result = None
             self.keepalives = 0
             self._epoch = 0
             self.last_feedback = 0.0

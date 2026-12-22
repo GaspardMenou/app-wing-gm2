@@ -26,6 +26,14 @@ class AccessTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(status["keepalives"], 6)
         self.assertEqual(status["lastFailure"], "webremote-closed")
         self.assertNotIn("private", json.dumps(status))
+        relay.observe(dict(mouseReceipt=dict(id=1, result="webLine", action="private action")))
+        status = await mac_access.diagnostics(relay)
+        self.assertEqual(status["mouseResult"], "webLine")
+        self.assertNotIn("private", json.dumps(status))
+        relay.observe(dict(mouseReceipt=dict(id=2, result="private details")))
+        self.assertNotIn("mouseResult", await mac_access.diagnostics(relay))
+        relay.observe({})
+        self.assertIsNone(relay.mouse_result)
 
     async def test_real_listener_restart_and_repair(self):
         local = "127.0.0.1"

@@ -11,7 +11,7 @@ import tempfile
 import time
 from urllib.request import Request, urlopen
 
-VERSION = "0.5.2-alpha.5"
+VERSION = "0.5.2-alpha.6"
 REPO = "GaspardMenou/app-wing-gm2"
 EXE = "WingRelay.exe"
 MAX_BYTES = 128 * 1024 * 1024

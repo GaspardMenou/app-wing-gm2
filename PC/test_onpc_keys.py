@@ -11,7 +11,7 @@ class ShortcutTests(unittest.TestCase):
         self.desktop = Mock(spec=keys.Windows)
         self.desktop.foreground.return_value = (1, 2, 3)
         self.desktop.executable.return_value = "gma2onpc.exe"
-        self.desktop.busy.return_value = False
+        self.desktop.blocker.return_value = None
         self.desktop.batch.side_effect = lambda gesture: gesture
         self.desktop.send.return_value = True
 
@@ -39,13 +39,22 @@ class ShortcutTests(unittest.TestCase):
         self.desktop.send.assert_not_called()
 
     def test_no_retry_after_block_or_error(self):
-        self.desktop.busy.return_value = True
-        self.assertEqual(keys.dispatch("Store", lambda: True, self.desktop), "busy")
+        for reason in ("pointerHeld", "modifierHeld", "shortcutHeld"):
+            self.desktop.blocker.return_value = reason
+            self.assertEqual(keys.dispatch("Store", lambda: True, self.desktop), reason)
         self.desktop.send.assert_not_called()
-        self.desktop.busy.return_value = False
+        self.desktop.blocker.return_value = None
         self.desktop.send.return_value = False
         self.assertEqual(keys.dispatch("Store", lambda: True, self.desktop), "failed")
         self.desktop.send.assert_called_once()
+
+    def test_only_a_current_press_blocks_and_no_key_is_disclosed(self):
+        desktop = keys.Windows.__new__(keys.Windows)
+        desktop.ui = Mock()
+        for key, reason in [(1, "pointerHeld"), (2, "pointerHeld"), (0x10, "modifierHeld"),
+                            (keys.ALT, "modifierHeld"), (keys.S, "shortcutHeld"), (0, None)]:
+            desktop.ui.GetAsyncKeyState.side_effect = lambda vk: -32768 if vk == key else 1
+            self.assertEqual(desktop.blocker(), reason)
 
     @unittest.skipUnless(sys.platform == "win32", "Windows ABI")
     def test_windows_batch_layout_without_sending_input(self):

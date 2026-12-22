@@ -6,7 +6,7 @@ from unittest.mock import patch
 from websockets.asyncio.server import serve
 
 from console import Bank, Console, TYPES, decode_encoders
-from relay import Relay, frame, receive
+from relay import Link, Relay, frame, receive
 from wing import advertisement, SERVICE
 from simulator import Simulator
 
@@ -133,6 +133,34 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("mouseTicket", state)
             self.assertEqual(shortcut.call_count, 2)
             self.assertTrue(self.events.empty())
+
+    async def test_store_pc_ignores_old_web_text_and_allows_explicit_cancel(self):
+        console = self.relay.factory()
+        console.mouse_enabled = lambda: True
+        console.key_text = "Old text from a playback reply"
+        link = Link(console)
+        link.bank = Bank(0, 0, 6)
+        link.strips = {0: {}}
+        link.fresh_until = asyncio.get_running_loop().time() + .8
+        await link.handle("/wing/arm", [1, 0])
+
+        async def press(i, name, result):
+            link.mouse_window.append((i, asyncio.get_running_loop().time() + .6))
+            await link.handle("/wing/mouse", [i, i, name])
+            self.assertEqual(link.mouse_receipt, dict(id=i, result=result))
+
+        with patch("onpc_keys.shortcut", return_value="sent") as shortcut:
+            await press(1, "Store", "sent")
+            await press(2, "Store", "cooldown")
+            await press(3, "Esc", "sent")
+            await press(4, "Store", "sent")
+            link.held.add((0, 0, 0))
+            await press(5, "Esc", "executorHeld")
+            link.held.clear()
+            link.using_keys = True
+            await press(6, "Store", "webLine")
+            self.assertEqual([call.args[0] for call in shortcut.call_args_list], ["Store", "Esc", "Store"])
+            self.assertEqual(console.key_text, "Old text from a playback reply")
 
     async def event(self):
         return await asyncio.wait_for(self.events.get(), 1)
