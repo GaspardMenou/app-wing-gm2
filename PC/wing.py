@@ -13,6 +13,7 @@ from zeroconf.asyncio import AsyncZeroconf
 from console import Bank, Console
 from simulator import Simulator
 from relay import PORT, Relay
+from settings import Profile, Vault, VaultUnavailable, interfaces
 
 
 SERVICE = "_wing-gm2._tcp.local."
@@ -72,29 +73,76 @@ def main(smoke=False):
 
     label("WING   /   grandMA2", 0, size=18, color="#ffb452", span=2)
     label("Interface de régie", 1)
-    ips = [ip for ip in socket.gethostbyname_ex(socket.gethostname())[2]
-           if ipaddress.ip_address(ip).is_private and not ip.startswith("169.254.")]
-    bind = ttk.Combobox(panel, values=ips + ["127.0.0.1"], width=28)
+    ips = interfaces()
+    bind = ttk.Combobox(panel, values=ips, width=28)
     bind.current(0)
     bind.grid(row=1, column=1, sticky="ew", padx=4)
     entries = []
+    fields = [tk.StringVar(value=v) for v in ("127.0.0.1", "WingPad", "")]
     for row, name in enumerate(["IP onPC", "Utilisateur du show", "Mot de passe"], 2):
         label(name, row)
-        field = ttk.Entry(panel, show="•" if row == 4 else "")
+        field = ttk.Entry(panel, textvariable=fields[row - 2], show="•" if row == 4 else "")
         field.grid(row=row, column=1, sticky="ew", padx=4, ipady=4)
         entries.append(field)
-    entries[0].insert(0, "127.0.0.1")
-    label("Code iPad", 5)
-    pin = label("—", 5, 1, 21, "#ffb452")
-    status = label("Relais arrêté", 7, color="#82dfc4", span=2)
-    label("OSC non chiffré · Réseau de régie privé uniquement", 8, size=10, span=2)
+    label("Code iPad", 6)
+    pin = label("—", 6, 1, 21, "#ffb452")
+    status = label("Relais arrêté", 8, color="#82dfc4", span=2)
+    label("OSC non chiffré · Réseau de régie privé uniquement", 9, size=10, span=2)
+    vault = Vault()
+    remember = tk.BooleanVar(value=False)
+    saved = None
+    available = vault.backend is not None
+    if available and not smoke and "--simulate" not in sys.argv:
+        try:
+            saved = vault.load()
+        except VaultUnavailable:
+            status.config(text="Lecture du coffre Windows impossible. Saisie manuelle disponible.")
+        if saved:
+            if saved.host in ips:
+                bind.set(saved.host)
+            for var, value in zip(fields, (saved.target, saved.user, saved.password)):
+                var.set(value)
+            remember.set(True)
+
+    def clear_saved_password(*_):
+        if saved and fields[2].get() == saved.password:
+            fields[2].set("")
+
+    for var in fields[:2]:
+        var.trace_add("write", clear_saved_password)
+
+    def forget():
+        nonlocal saved
+        try:
+            vault.forget()
+        except VaultUnavailable:
+            remember.set(True)
+            status.config(text="Suppression impossible. Vérifier le Gestionnaire d’identifiants Windows.")
+            return
+        saved = None
+        remember.set(False)
+        fields[2].set("")
+        status.config(text="Identifiants WingRelay supprimés de ce PC.")
+
+    def toggle():
+        if not remember.get() and saved:
+            forget()
+
+    consent = tk.Checkbutton(panel, text="Mémoriser sur ce PC", command=toggle, variable=remember,
+                             fg="#d3dae0", bg="#111519", selectcolor="#111519", font=("Segoe UI", 10))
+    erase = ttk.Button(panel, text="Oublier les identifiants", command=forget)
+    if available:
+        consent.grid(row=5, column=0, sticky="w", padx=4, pady=6)
+        erase.grid(row=5, column=1, sticky="ew", padx=4, pady=6)
+    else:
+        label("Coffre Windows indisponible · aucune mémorisation", 5, size=10, span=2)
     events = queue.Queue()
     stop = threading.Event()
     closing = False
     busy = False
 
     def start(test, simulate=False):
-        nonlocal busy
+        nonlocal busy, saved
         if busy:
             stop.set()
             return
@@ -106,13 +154,22 @@ def main(smoke=False):
         except ValueError:
             status.config(text="Vérifier les deux adresses IPv4 et le nom d’utilisateur.")
             return
-        user, password = entries[1].get().strip(), entries[2].get()
+        user, password = ("", "") if simulate else (entries[1].get().strip(), entries[2].get())
+        if not simulate and remember.get():
+            profile = Profile(host, target, user, password)
+            if profile != saved:
+                try:
+                    vault.save(profile)
+                except VaultUnavailable:
+                    status.config(text="Enregistrement impossible. Décocher la mémorisation pour continuer.")
+                    return
+                saved = profile
         code = str(secrets.randbelow(90000000) + 10000000)
         pin.config(text="—" if test else code)
         root.title("Wing 0.2   /   TEST SANS SHOW" if simulate else "Wing 0.2   /   Relais grandMA2")
         busy = True
         stop.clear()
-        for widget in [bind, *entries, check, demo]:
+        for widget in [bind, *entries, check, demo, consent, erase]:
             widget.config(state="disabled")
         run.config(text="Arrêter", state="disabled" if test else "normal")
         status.config(text="Connexion…" if test else "Démarrage…")
@@ -137,9 +194,9 @@ def main(smoke=False):
     check = ttk.Button(panel, text="Tester la lecture", command=lambda: start(True))
     run = ttk.Button(panel, text="Démarrer le relais", command=lambda: start(False))
     demo = ttk.Button(panel, text="Test iPad sans show", command=lambda: start(False, True))
-    demo.grid(row=9, column=0, columnspan=2, sticky="ew", padx=4, pady=6, ipady=6)
+    demo.grid(row=10, column=0, columnspan=2, sticky="ew", padx=4, pady=6, ipady=6)
     for col, button in enumerate([check, run]):
-        button.grid(row=6, column=col, padx=4, pady=12, ipady=7, sticky="ew")
+        button.grid(row=7, column=col, padx=4, pady=12, ipady=7, sticky="ew")
 
     def refresh():
         nonlocal busy
@@ -150,7 +207,7 @@ def main(smoke=False):
             else:
                 busy = False
                 pin.config(text="—")
-                for widget in [bind, *entries, check, run, demo]:
+                for widget in [bind, *entries, check, run, demo, consent, erase]:
                     widget.config(state="normal")
                 run.config(text="Démarrer le relais")
         if closing and not busy:

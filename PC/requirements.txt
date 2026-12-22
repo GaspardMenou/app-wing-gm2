@@ -1,3 +1,5 @@
 websockets==17.4
 python-osc==1.9.3
 zeroconf==0.154.1
+ifaddr==0.2.0
+pywin32==312; sys_platform == "win32"
